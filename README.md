@@ -6,8 +6,7 @@ saveable catalogue, without leaving the player.
 Type a Bandcamp address, press **GO**, pick releases from a grid of covers, play them through foobar2000 with proper
 tags (so scrobbling works), and save the ones you like to a local library that works offline.
 
-📖 **[Full documentation](https://damsmcfly.github.io/foo_bandcamp/)** (user guide, settings, files on disk,
-troubleshooting, code structure). Also in the repository as [`docs/index.html`](docs/index.html).
+📖 **[Full documentation](https://damsmcfly.github.io/foo_bandcamp/)**. Also in the repository as [`docs/index.html`](docs/index.html).
 
 <p align="center">
   <a href="docs/images/01.png"><img src="docs/images/01.png" width="260" alt="All releases tab: a label's releases as a grid of covers with an A–Z index"></a>
