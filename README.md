@@ -16,14 +16,22 @@ tags (so scrobbling works), and save the ones you like to a local library that w
 
 ## Features
 
-- Load any Bandcamp artist or label page and browse all its releases as a grid, with sorting, an A–Z index, a filter
-  box and multi-select.
-- Build a playlist of releases (drag to reorder, Ctrl/Shift multi-select, right-click menus).
-- Real foobar2000 playback: tracks are tagged and played as local files, so seeking, Next/Previous, Last.fm scrobbling
-  and the Album Art Viewer all work. Resume where you stopped, even after a restart.
-- Save releases to a local library (configurable folders and file names) and play them offline.
-- Header with the playing track and quick links to Bandcamp, Discogs and MusicBrainz.
-- Retries failed downloads, stays gentle with Bandcamp's rate limits, and follows your foobar2000 colours.
+- Load any Bandcamp artist or label page (name.bandcamp.com, custom domains, or just name) and list all its releases, including a single-release artist. The address box remembers the last 10 pages loaded.
+- Header showing the playing track (or the release you selected): artwork, artist, title, release (click to copy), and buttons to the release's Bandcamp page, a Discogs search and a fuzzy MusicBrainz search.
+- Filter box and multi-select in the grids: find releases as you type, select several and send them to the playlist or the library at once; Play release and Add all releases from the right-click menu.
+- Real foobar2000 playback: tracks are downloaded, tagged (artist, title, album, track number, total tracks, album artist) and played as local files, so seeking, Next/Previous, playback order and Last.fm scrobbling behave normally. The next track is prepared as soon as a track starts, and playback continues through the playlist. The cover is placed next to the files, so foobar2000's Album Art Viewer shows it.
+- Resume: the last track and position are remembered across restarts.
+- Save to local library: one click downloads a whole release and its cover into a tidy, configurable folder structure and makes it available offline. Saved releases are marked in the catalogue and play from their files.
+- Robust downloads: expired stream links are refreshed and failed downloads retried, with a retry button when a track still fails. Bulk actions are paced to stay under Bandcamp's rate limits.
+- Settings popup: save folder, file naming (presets or your own template), alphabetical index threshold, cover size, header height.
+- Tooltips for titles cut short, follows your foobar2000 colours (Default UI, and Columns UI as a fallback) and updates live.
+- Everything you set up (URL history, playlist, library, settings, resume point) is remembered between sessions.
+
+
+Three tabs
+- All Releases: the whole catalogue as a grid, with the page's own header image on top, sorting, letter sections and an A–Z index for big catalogues.
+- Playlist: the releases you picked, collapsible, reorderable by drag and drop, with Windows-style multi-select (Ctrl/Shift) and removal.
+- Local Library: releases saved on disk, sorted by name / artist / date, with a letter or year index.
 
 ## Requirements
 
