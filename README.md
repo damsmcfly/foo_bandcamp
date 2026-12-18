@@ -9,6 +9,12 @@ tags (so scrobbling works), and save the ones you like to a local library that w
 📖 **[Full documentation](https://damsmcfly.github.io/foo_bandcamp/)** (user guide, settings, files on disk,
 troubleshooting, code structure). Also in the repository as [`docs/index.html`](docs/index.html).
 
+<p align="center">
+  <a href="docs/images/01.png"><img src="docs/images/01.png" width="260" alt="All releases tab: a label's releases as a grid of covers with an A–Z index"></a>
+  <a href="docs/images/02.png"><img src="docs/images/02.png" width="260" alt="Playlist tab: releases with their tracklists and Save to local library buttons"></a>
+  <a href="docs/images/03.png"><img src="docs/images/03.png" width="260" alt="Local library tab: saved releases sorted by artist"></a>
+</p>
+
 ## Features
 
 - Load any Bandcamp artist or label page and browse all its releases as a grid, with sorting, an A–Z index, a filter

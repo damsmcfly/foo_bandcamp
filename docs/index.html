@@ -22,6 +22,7 @@ th,td{border:1px solid var(--line);padding:6px 12px;text-align:left;vertical-ali
 th{background:var(--code)}
 hr{border:0;border-top:1px solid var(--line);margin:2em 0}
 .top{font-size:.9em;color:var(--muted)}
+.shots{display:flex;gap:12px;margin:20px 0}.shots a{flex:1;min-width:0}.shots img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:6px}
 </style>
 </head>
 <body>
@@ -34,20 +35,11 @@ browsable, playable and saveable catalogue, without leaving the player.</p>
 want, build a playlist from them, play them through foobar2000 (with correct tags, so scrobbling works), and save the
 ones you like to a local library that works offline.</p>
 <p>The colours follow your foobar2000 colour settings.</p>
-<pre><code>┌──────────────────────────────────────────────────────────────┐
-│ [cover]  Artist                               [Bandcamp   ]  │  header: what is playing / selected
-│          Track title                          [Discogs    ]  │
-│          Release name                         [MusicBrainz]  │
-├──────────────────────────────────────────────────────────────┤
-│ ALL RELEASES (48)  PLAYLIST (3)  LIBRARY (12) [Filter][Sort ▼]│  tabs, filter box, sort menu
-│ ┌─ header image of the Bandcamp page ─────────────────┐ A    │
-│ A ─────────────────────────────────────────────────── B    │  sections + A–Z index
-│ [cover] [cover] [cover] [cover]                         C    │
-│  title   title   title   title                          …    │
-├──────────────────────────────────────────────────────────────┤
-│ [Settings] [Bandcamp] [► Resume] [ artist.bandcamp.com ] [GO]│  footer
-└──────────────────────────────────────────────────────────────┘
-</code></pre>
+<div class="shots">
+<a href="images/01.png"><img src="images/01.png" alt="All releases tab: a label's releases as a grid of covers with an A–Z index"></a>
+<a href="images/02.png"><img src="images/02.png" alt="Playlist tab: releases with their tracklists and Save to local library buttons"></a>
+<a href="images/03.png"><img src="images/03.png" alt="Local library tab: saved releases sorted by artist"></a>
+</div>
 <h2 id="contents">Contents</h2>
 <ol>
 <li><a href="#features">Features</a></li>
