@@ -2762,11 +2762,19 @@ function buildSortedView(src, mode, sections) {
     if (!sections) {
         return { list: list, sections: false, sectionOf: function () { return ""; }, labelOf: function (k) { return k; }, entries: [] };
     }
+    const keyOf = mode === "date" ? function (r) { return relYear(r) || "?"; } : (mode === "artist" ? libLetter : titleLetter);
+    // the section of each release is taken now, with the order: a release whose page loads later (added to the
+    // playlist, played...) may learn its year or artist, but it stays where it is until the view is rebuilt
+    const frozen = {};
+    for (let i = 0; i < list.length; i++) frozen[list[i].url] = keyOf(list[i]);
+    const sectionOf = function (r) {
+        return Object.prototype.hasOwnProperty.call(frozen, r.url) ? frozen[r.url] : keyOf(r);
+    };
     if (mode === "date") {
         return {
             list: list,
             sections: true,
-            sectionOf: function (r) { return relYear(r) || "?"; },
+            sectionOf: sectionOf,
             labelOf: function (k) { return k === "?" ? "Year unknown" : k; },
             entries: yearEntries(list)
         };
@@ -2774,21 +2782,10 @@ function buildSortedView(src, mode, sections) {
     return {
         list: list,
         sections: true,
-        sectionOf: mode === "artist" ? libLetter : titleLetter,
+        sectionOf: sectionOf,
         labelOf: function (k) { return k; },
         entries: LIB_LETTERS
     };
-}
-
-/**
- * Sum of the known years, to notice when a year changes without the number of releases changing.
- * @param {Object[]} list
- * @returns {number}
- */
-function yearsSum(list) {
-    let s = 0;
-    for (let i = 0; i < list.length; i++) s += Number(relYear(list[i])) || 0;
-    return s;
 }
 
 let catalogueCache = { src: null, sig: "", view: null };
@@ -2804,7 +2801,7 @@ function getCatalogue() {
     const all = state.releases;
     const f = filterWords();
     const mode = effectiveSort("all");
-    const sig = [mode, state.pageKind, all.length, state.indexThreshold, yearsSum(all), f.join(" ")].join("|");
+    const sig = [mode, state.pageKind, all.length, state.indexThreshold, f.join(" ")].join("|");
     if (catalogueCache.src === all && catalogueCache.sig === sig) return catalogueCache.view;
     const src = f.length ? all.filter(function (r) { return releaseMatches(r, f); }) : all;
     const view = buildSortedView(src, mode, src.length > state.indexThreshold);
@@ -2934,7 +2931,7 @@ function getLibraryView() {
     const all = state.library;
     const f = filterWords();
     const mode = effectiveSort("lib");
-    const sig = [mode, all.length, yearsSum(all), all.map(function (r) { return r.url; }).join(",").length, f.join(" ")].join("|");
+    const sig = [mode, all.length, all.map(function (r) { return r.url; }).join(",").length, f.join(" ")].join("|");
     if (libraryViewCache.src === all && libraryViewCache.sig === sig) return libraryViewCache.view;
     const src = f.length ? all.filter(function (r) { return releaseMatches(r, f); }) : all;
     const view = buildSortedView(src, mode, true);
@@ -3287,7 +3284,6 @@ function removeFromLibrary(rel) {
     state.library.splice(i, 1);
     libraryViewCache.sig = "";
     saveJobs = saveJobs.filter(function (j) { return j.rel !== rel; });
-    if (state.libScroll > 0) state.libScroll = 0;
     const lay = rel.layout || computeLayout(rel, DEFAULT_NAMING);
     for (let k = 0; k < lay.paths.length; k++) purgeList.push(lay.paths[k]);
     purgeList.push(lay.dir + "cover.jpg");
