@@ -22,7 +22,7 @@ th,td{border:1px solid var(--line);padding:6px 12px;text-align:left;vertical-ali
 th{background:var(--code)}
 hr{border:0;border-top:1px solid var(--line);margin:2em 0}
 .top{font-size:.9em;color:var(--muted)}
-.shots{display:flex;gap:12px;margin:20px 0}.shots a{flex:1;min-width:0}.shots img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:6px}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0}.shots a{min-width:0}.shots img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:6px}
 </style>
 </head>
 <body>
@@ -33,12 +33,13 @@ hr{border:0;border-top:1px solid var(--line);margin:2em 0}
 browsable, playable and saveable catalogue, without leaving the player.</p>
 <p>Type a Bandcamp URL, press <strong>GO</strong>, and you get every release of that page as a grid of covers. Pick the releases you
 want, build a playlist from them, play them through foobar2000 (with correct tags, so scrobbling works), and save the
-ones you like to a local library that works offline.</p>
+ones you like offline, to play them without a connection.</p>
 <p>The colours follow your foobar2000 colour settings.</p>
 <div class="shots">
-<a href="images/01.png"><img src="images/01.png" alt="All releases tab: a label's releases as a grid of covers with an A–Z index"></a>
-<a href="images/02.png"><img src="images/02.png" alt="Playlist tab: releases with their tracklists and Save to local library buttons"></a>
-<a href="images/03.png"><img src="images/03.png" alt="Local library tab: saved releases sorted by artist"></a>
+<a href="images/01.png"><img src="images/01.png" alt="Artist / label tab: a label's releases as a grid of covers with an A–Z index"></a>
+<a href="images/02.png"><img src="images/02.png" alt="Playlist tab: releases with their tracklists and Save offline buttons"></a>
+<a href="images/03.png"><img src="images/03.png" alt="Saved releases tab: releases saved on disk, sorted by artist"></a>
+<a href="images/04.png"><img src="images/04.png" alt="Favorite pages tab: artists and labels with their profile pictures"></a>
 </div>
 <h2 id="contents">Contents</h2>
 <ol>
@@ -55,23 +56,26 @@ ones you like to a local library that works offline.</p>
 <h2 id="features">Features</h2>
 <ul>
 <li><strong>Load any Bandcamp artist or label page</strong> (<code>name.bandcamp.com</code>, custom domains, or just <code>name</code>) and list all its
-  releases, including a single-release artist. The address box remembers the <strong>last 10 pages</strong> loaded.</li>
+  releases, including a single-release artist. The address box remembers the <strong>last 15 pages</strong> loaded.</li>
+<li><strong>Favorites</strong>: one click on the heart keeps an artist or label page in the Favorite pages tab, shown with its profile
+  picture.</li>
 <li><strong>Header</strong> showing the playing track (or the release you selected): artwork, artist, title, release (click to copy),
   and buttons to the release's <strong>Bandcamp page</strong>, a <strong>Discogs</strong> search and a fuzzy <strong>MusicBrainz</strong> search.</li>
-<li><strong>Three tabs</strong></li>
-<li><strong>All Releases</strong>: the whole catalogue as a grid, with the page's own header image on top, sorting, letter sections
+<li><strong>Four tabs</strong></li>
+<li><strong>Favorite pages</strong>: the artist and label pages you marked with the heart; click one to load its releases.</li>
+<li><strong>The artist or label page you loaded</strong> (the tab has its name): the whole catalogue as a grid, with the page's own header image on top, sorting, letter sections
     and an A–Z index for big catalogues.</li>
 <li><strong>Playlist</strong>: the releases you picked, collapsible, reorderable by drag and drop, with Windows-style multi-select
     (Ctrl/Shift) and removal.</li>
-<li><strong>Local Library</strong>: releases saved on disk, sorted by name / artist / date, with a letter or year index.</li>
+<li><strong>Saved releases</strong>: releases saved on disk, sorted by name / artist / date, with a letter or year index.</li>
 <li><strong>Filter box and multi-select in the grids</strong>: find releases as you type, select several and send them to the
-  playlist or the library at once; <em>Play release</em> and <em>Add all releases</em> from the right-click menu.</li>
+  playlist or save them offline at once; <em>Play release</em> and <em>Add all releases</em> from the right-click menu.</li>
 <li><strong>Real foobar2000 playback</strong>: tracks are downloaded, tagged (artist, title, album, track number, total tracks, album
   artist) and played as local files, so seeking, Next/Previous, playback order and Last.fm scrobbling behave normally.
   The next track is prepared as soon as a track starts, and playback continues through the playlist. The cover is
   placed next to the files, so foobar2000's <strong>Album Art Viewer</strong> shows it.</li>
 <li><strong>Resume</strong>: the last track and position are remembered across restarts.</li>
-<li><strong>Save to local library</strong>: one click downloads a whole release and its cover into a tidy, configurable folder
+<li><strong>Save offline</strong>: one click downloads a whole release and its cover into a tidy, configurable folder
   structure and makes it available offline. Saved releases are marked in the catalogue and play from their files.</li>
 <li><strong>Robust downloads</strong>: expired stream links are refreshed and failed downloads retried, with a <em>retry</em> button when a
   track still fails. Bulk actions are paced to stay under Bandcamp's rate limits.</li>
@@ -79,7 +83,7 @@ ones you like to a local library that works offline.</p>
   size, header height.</li>
 <li><strong>Tooltips</strong> for titles cut short, <strong>follows your foobar2000 colours</strong> (Default UI, and Columns UI as a fallback)
   and updates live.</li>
-<li>Everything you set up (URL history, playlist, library, settings, resume point) is remembered between sessions.</li>
+<li>Everything you set up (URL history, favorites, playlist, saved releases, settings, resume point) is remembered between sessions.</li>
 </ul>
 <h2 id="requirements">Requirements</h2>
 <table>
@@ -115,7 +119,7 @@ gracefully (see <a href="#troubleshooting-and-limitations">Troubleshooting</a>).
 <h2 id="installation">Installation</h2>
 <ol>
 <li>Install the <strong>JSplitter</strong> component in foobar2000 if you have not already, and restart foobar2000.</li>
-<li>Put <strong><code>foo_bandcamp.js</code></strong> somewhere permanent (for example your foobar2000 profile folder).</li>
+<li>Download <strong><a href="https://github.com/damsmcfly/foo_bandcamp/releases/latest/download/foo_bandcamp.js"><code>foo_bandcamp.js</code></a></strong> (latest release) and put it somewhere permanent (for example your foobar2000 profile folder).</li>
 <li>Add a JSplitter panel to your layout:
    - Enable <em>Layout → Enable layout editing mode</em> (Default UI).
    - Right-click where you want the panel and insert a <strong>JSplitter</strong> panel.
@@ -133,16 +137,17 @@ configuration with the new version; your settings and library are kept.</p>
 <ol>
 <li>Type or paste an artist/label address in the box at the bottom (e.g. <code>https://ninjatune.bandcamp.com</code>, or just
    <code>ninjatune</code>) and press <strong>GO</strong> (or Enter).</li>
-<li>In <strong>ALL RELEASES</strong>, <em>middle-click</em> a release (or right-click → <strong>Send to Bandcamp playlist</strong>) to add it to the
+<li>In the tab of the page, <em>middle-click</em> a release (or right-click → <strong>Send to Bandcamp playlist</strong>) to add it to the
    playlist.</li>
-<li>Open <strong>PLAYLIST</strong>, click a release to expand it, <strong>double-click a track</strong> to play.</li>
-<li>Click <strong>Save to local library</strong> on a release you want to keep. It then appears in <strong>LOCAL LIBRARY</strong>.</li>
+<li>Open <strong>Playlist</strong>, double-click a release to expand it, <strong>double-click a track</strong> to play.</li>
+<li>Click <strong>Save offline</strong> on a release you want to keep. It then appears in <strong>Saved releases</strong>.</li>
+<li>Click the <strong>heart</strong> in the bottom bar to keep the page in <strong>Favorite pages</strong>.</li>
 </ol>
 <h3 id="loading-a-page">Loading a page</h3>
 <ul>
 <li>
-<p>Clicking in the address box unrolls the <strong>history</strong> of the last 10 pages that loaded successfully (newest first).
-  Click one, or pick it with Up/Down and press Enter, to load it; Esc rolls the list up. <em>Settings → Clear URL
+<p>Clicking in the address box unrolls the <strong>history</strong> of the last 15 pages that loaded successfully (newest first).
+  Click one, or pick it with Up/Down and press Enter, to load it; Esc rolls the list up. The × at the end of a line removes that page. <em>Settings → Clear URL
   history</em> empties it.</p>
 </li>
 <li>
@@ -153,6 +158,8 @@ configuration with the new version; your settings and library are kept.</p>
 <li><strong>GO</strong> loads the page's <code>/music</code> listing (falling back to the home page), reads every release, shows the page's
   header image if it has one, and puts the first release in the header.</li>
 <li>The <em>Bandcamp</em> button next to the box opens the loaded artist/label page in your browser.</li>
+<li>The <strong>heart</strong> adds the loaded page to your favorites (empty heart) or removes it (filled heart).</li>
+<li>These controls are in the bottom bar of the artist / label tab; the other tabs only show <em>Settings</em> (and <em>Resume</em>).</li>
 <li>Loading a different artist or label deletes the temporary tracks of the previous one (saved releases are never
   touched).</li>
 </ul>
@@ -190,13 +197,25 @@ playlist.</p>
 </tbody>
 </table>
 <h3 id="tabs">Tabs</h3>
-<h4 id="all-releases">ALL RELEASES</h4>
+<p>The <strong>ⓘ</strong> icon at the right end of the tab bar lists the mouse and keyboard actions of the current tab. In a narrow panel
+the tabs get smaller, then lose their counts, then the filter box gives them its place.</p>
+<h4 id="favorite-pages">Favorite pages</h4>
+<p>The artist and label pages you marked with the heart, sorted by name, each with the profile picture of its Bandcamp page
+cropped to a square.</p>
+<ul>
+<li><strong>Click</strong> a page to load it and show its releases. Its name and picture are updated at the same time.</li>
+<li><strong>Remove</strong> it with the red <strong>×</strong>, or right-click → <em>Remove from favorites</em> (Ctrl / Shift + click selects several).</li>
+<li>Right-click → <em>Open Bandcamp page in browser</em>.</li>
+<li>The <strong>filter box</strong> finds pages by name or address.</li>
+</ul>
+<h4 id="all-releases">Artist / label page</h4>
+<p>This tab has the name of the loaded page (cut after 25 characters; the tooltip shows it whole).</p>
 <p>The catalogue of the loaded page as a grid of covers, with the page's <strong>header image</strong> (if it has one) scaled to the
 grid width above the releases.</p>
 <ul>
 <li><strong>Click</strong> a release to show it in the header and highlight it; click beside the releases to clear the highlight. <strong>Middle-click</strong>, or right-click → <em>Send to Bandcamp playlist</em>, adds it
   to the playlist. A green ✓ on a tile marks a release already in the playlist; a green ► marks the one playing.</li>
-<li><strong>Sort menu</strong> (top right of the tab bar): <em>Release name</em>; <em>Artist name</em> when the releases have different artists.
+<li><strong>Sort menu</strong> (top right of the panel): <em>Release name</em>; <em>Artist name</em> when the releases have different artists.
   (<em>Date</em> appears only if every release's year is already known; Bandcamp's grid gives no dates and loading every
   release page would mean hundreds of requests.)</li>
 <li><strong>Index</strong>: with <strong>more than 10 releases</strong> (configurable in Settings) the grid is grouped in sections with an
@@ -205,18 +224,18 @@ grid width above the releases.</p>
   one plain grid sorted by release name, no sections, no index.</li>
 <li>Tiles at the bottom are drawn as far as they are visible (the top of the artwork), so there is no empty space
   whatever the panel height.</li>
-<li><strong>Filter box</strong> (tab bar, left of the sort menu, also in Local Library): type words to show only the releases whose
+<li><strong>Filter box</strong> (tab bar, also in Saved releases): type words to show only the releases whose
   title or artist contain all of them (case and accents ignored). × or Esc clears it.</li>
 <li><strong>Multi-select</strong>: Ctrl+click adds or removes a release, Shift+click selects a range, Ctrl+A selects every release
   shown, Esc or a click beside the releases clears it. Right-click the selection to send all of it to the playlist,
-  save it to the library (Local Library: remove it).</li>
+  save it offline (Saved releases: remove it).</li>
 <li><strong>Right-click a release</strong>: <em>Play release</em> (adds it to the playlist and plays it), <em>Send to Bandcamp playlist</em>,
-  <em>Save to local library</em>, <em>Add all N releases shown to playlist</em>. Adding many releases does not load their
+  <em>Save release offline</em>, <em>Add all N releases shown to playlist</em>, <em>Add (address) to favorites</em>. Adding many releases does not load their
   tracklists at once (Bandcamp rate-limits that): each one loads when its row is shown, expanded or about to play.</li>
-<li>A grey <strong>↓</strong> in the corner of a cover marks a release that is already in the local library: it plays from its files.</li>
+<li>A grey <strong>↓</strong> in the corner of a cover marks a release that is already saved offline: it plays from its files.</li>
 <li>Titles cut by "…" (tiles, playlist rows, header) show the whole text in a <strong>tooltip</strong> after a short pause.</li>
 </ul>
-<h4 id="playlist">PLAYLIST</h4>
+<h4 id="playlist">Playlist</h4>
 <p>The releases you picked, in the order you added them. Every release is <strong>collapsed</strong> by default.</p>
 <table>
 <thead>
@@ -227,7 +246,11 @@ grid width above the releases.</p>
 </thead>
 <tbody>
 <tr>
-<td>Click a release row</td>
+<td>Click a row</td>
+<td>Highlight it.</td>
+</tr>
+<tr>
+<td><strong>Double-click a release</strong></td>
 <td>Expand / collapse its tracklist (and show it in the header).</td>
 </tr>
 <tr>
@@ -259,11 +282,7 @@ grid width above the releases.</p>
 <td><em>Empty playlist</em>.</td>
 </tr>
 <tr>
-<td><strong>Empty playlist</strong> button (right of the tab bar)</td>
-<td>Removes every release from the playlist.</td>
-</tr>
-<tr>
-<td><strong>Save to local library</strong> button</td>
+<td><strong>Save offline</strong> button</td>
 <td>Saves the release (see below). Becomes <em>Saving 3/9</em> then <em>Saved</em>.</td>
 </tr>
 </tbody>
@@ -272,17 +291,17 @@ grid width above the releases.</p>
 from one release to the next the finished release <strong>collapses</strong> and the next one <strong>expands</strong>; in between you can
 expand/collapse as you like. The playlist order is also the playback order: when a release ends, the first track of
 the next release plays.</p>
-<h4 id="local-library">LOCAL LIBRARY</h4>
-<p>Releases saved on disk, in the same grid layout as All Releases. They play from their local files (no internet
+<h4 id="local-library">Saved releases</h4>
+<p>Releases saved on disk, in the same grid layout as an artist / label page. They play from their local files (no internet
 needed).</p>
 <ul>
-<li>Same interactions as All Releases (click, middle-click, right-click). Each tile has a red <strong>×</strong> to remove the
+<li>Same interactions as an artist / label page (click, middle-click, right-click). Each tile has a red <strong>×</strong> to remove the
   release from the library (this <strong>deletes its files</strong>; a file that is currently playing is deleted when it stops).
   A release still downloading shows its progress along the bottom of its cover.</li>
-<li><strong>Open library folder</strong> button above the first release opens the library's <code>music</code> folder in Windows Explorer.</li>
+<li><strong>Open saved releases folder</strong> button above the first release opens their <code>music</code> folder in Windows Explorer.</li>
 <li><strong>Sort menu</strong>: <em>Release name</em> (letter index), <em>Artist name</em> (letter index, default), <em>Date (newest first)</em>
   (year index listing every year from the newest to the oldest release, with an empty year dimmed).</li>
-<li>The index is always shown in the library; click a letter or year to jump to its section.</li>
+<li>The index is always shown in this tab; click a letter or year to jump to its section.</li>
 </ul>
 <h3 id="playback">Playback</h3>
 <ul>
@@ -304,16 +323,16 @@ needed).</p>
 <li>Temporary files live in the <code>tracks</code> folder and are deleted when you switch to another artist or label, and when the
   panel starts (if nothing is playing). Releases saved to the library are never deleted automatically.</li>
 </ul>
-<h3 id="saving-to-the-local-library">Saving to the local library</h3>
-<p><strong>Save to local library</strong> (on a playlist release) fetches fresh stream links, then downloads every streamable track and
+<h3 id="saving-to-the-local-library">Saving offline</h3>
+<p><strong>Save offline</strong> (on a playlist release, or right-click a release of the page → <em>Save release offline</em>) fetches fresh stream links, then downloads every streamable track and
 the cover into one folder per release (two files at a time), tags the files, and records the release in
-<code>library.json</code>. The release shows up in the Local Library immediately and is playable track by track as files arrive.</p>
+<code>library.json</code>. The release shows up in Saved releases immediately and is playable track by track as files arrive.</p>
 <p>Files are named by the <strong>file naming template</strong> (default
 <code>&lt;ARTIST&gt;\&lt;ARTIST&gt; - &lt;YEAR&gt; - &lt;ALBUM&gt;\&lt;TRACKNUMBER&gt; - &lt;TITLE&gt;.mp3</code>, plus <code>cover.jpg</code> in the release folder). A release
 keeps the paths it was saved with even if you change the template later.</p>
 <p>Tracks that fail to download are retried once with fresh links. If some still fail, the release's button shows
 <strong>Retry N failed</strong> (and its cover a red bar); click it, or right-click → <em>Retry failed tracks</em>.
-<em>Save all playlist releases to local library</em> (playlist right-click) and saving a selection of releases save them one
+<em>Save all playlist releases offline</em> (playlist right-click) and saving a selection of releases save them one
 after the other, one Bandcamp page every 1.5 s.</p>
 <h3 id="settings-bottom-left-button">Settings (bottom-left button)</h3>
 <table>
@@ -346,7 +365,7 @@ after the other, one Bandcamp page every 1.5 s.</p>
 </tr>
 <tr>
 <td><strong>Alphabetical index above N releases…</strong></td>
-<td>Number of releases above which All Releases shows sections and the index (default 10; <code>0</code> = always).</td>
+<td>Number of releases above which an artist / label page shows sections and the index (default 10; <code>0</code> = always).</td>
 </tr>
 <tr>
 <td><strong>Cover size in the grids</strong></td>
@@ -406,7 +425,7 @@ playing), red (remove), orange (Discogs hover).</p>
 <tr>
 <td>Grid tile</td>
 <td>Right-click</td>
-<td><em>Play release</em>, <em>Send to playlist</em>, <em>Save to library</em> (library: <em>Remove</em>), <em>Add all shown to playlist</em></td>
+<td><em>Play release</em>, <em>Send to playlist</em>, <em>Save release offline</em> (Saved releases: <em>Remove</em>), <em>Add all shown to playlist</em></td>
 </tr>
 <tr>
 <td>Grid tab bar</td>
@@ -435,8 +454,8 @@ playing), red (remove), orange (Discogs hover).</p>
 </tr>
 <tr>
 <td>Playlist release row</td>
-<td>Click</td>
-<td>Expand / collapse</td>
+<td>Click / double-click</td>
+<td>Highlight / expand or collapse</td>
 </tr>
 <tr>
 <td>Playlist track row</td>
@@ -461,12 +480,12 @@ playing), red (remove), orange (Discogs hover).</p>
 <tr>
 <td>URL box</td>
 <td>Click / Up / Down</td>
-<td>Unroll the last 10 pages loaded; click one (or Enter) to load it</td>
+<td>Unroll the last 15 pages loaded; click one (or Enter) to load it, × to remove it</td>
 </tr>
 <tr>
 <td>Playlist (anywhere)</td>
 <td>Right-click</td>
-<td><em>Play release</em> / removal, <em>Save all playlist releases to local library</em>, <em>Empty playlist</em></td>
+<td><em>Play release</em> / removal, <em>Save all playlist releases offline</em>, <em>Empty playlist</em></td>
 </tr>
 <tr>
 <td>Track row</td>
@@ -474,9 +493,9 @@ playing), red (remove), orange (Discogs hover).</p>
 <td>Try the download again</td>
 </tr>
 <tr>
-<td>Playlist tab bar</td>
-<td><strong>Empty playlist</strong> button</td>
-<td>Empty the playlist</td>
+<td>Favorite page</td>
+<td>Click / click the red ×</td>
+<td>Load its releases / remove it</td>
 </tr>
 <tr>
 <td>Anywhere (popup menus)</td>
@@ -495,9 +514,10 @@ playing), red (remove), orange (Discogs hover).</p>
     config.json        address, selected release, save folder, naming template, index threshold, sort choices
     releases.json      release list of the last loaded page (the panel reopens as you left it)
     playlist.json      the Playlist tab (order, per-release track order)
+    favorites.json     the Favorite pages tab (address, name, profile picture)
 
 &lt;save folder&gt;\                                  default: the same bandcamp-cache folder
-    library.json       the Local Library (releases, tracklists, file paths relative to music\)
+    library.json       the saved releases (releases, tracklists, file paths relative to music\)
     music\             saved releases:  &lt;ARTIST&gt;\&lt;ARTIST&gt; - &lt;YEAR&gt; - &lt;ALBUM&gt;\01 - Title.mp3, cover.jpg
     tracks\            temporary tracks being played (cleaned automatically)
     thumbs\            cover thumbnails (cleaned at start)
@@ -552,13 +572,13 @@ nothing is playing.</p>
 <ul>
 <li>Only the <strong>128 kbps MP3 streams</strong> Bandcamp serves for listening are used (not purchased downloads).</li>
 <li>Bandcamp's markup can change; the page readers (grid, tracklist, header image) may then need an update.</li>
-<li>The All Releases grid cannot sort by date (Bandcamp's grid has none); the library can.</li>
+<li>The grid of an artist / label page cannot sort by date (Bandcamp's grid has none); the library can.</li>
 <li>Windows only.</li>
 <li>The panel logs diagnostics to the foobar2000 console, prefixed <code>Bandcamp panel</code>. Set <code>DEBUG_LOG = true</code> near the
   top of the playback section to also log one line per track (off by default).</li>
 </ul>
 <h2 id="code-structure-and-main-functionalities">Code structure and main functionalities</h2>
-<p>The whole project is <strong>one self-contained script</strong> (<code>foo_bandcamp.js</code>, a single JSplitter panel, about 6,800
+<p>The whole project is <strong>one self-contained script</strong> (<code>foo_bandcamp.js</code>, a single JSplitter panel, about 7,300
 lines) written in plain JavaScript with no external dependencies. It is organised in clearly marked sections:</p>
 <table>
 <thead>
@@ -617,6 +637,10 @@ lines) written in plain JavaScript with no external dependencies. It is organise
 <td>Path helpers and <code>changeSaveDirectory</code>.</td>
 </tr>
 <tr>
+<td><em>Favorites</em></td>
+<td><code>toggleFavorite</code>, <code>openFavorite</code>, storage, <code>getFavoritesView</code>. The profile picture is found by <code>parseBandPhoto</code>.</td>
+</tr>
+<tr>
 <td><em>Local library</em></td>
 <td>Sorting (<code>compareBy*</code>, <code>availableSorts</code>, <code>buildSortedView</code>, <code>getCatalogue</code>, <code>getLibraryView</code>), library storage, the save pipeline (<code>saveToLibrary</code> → <code>startSaving</code> → <code>pumpSaveJobs</code> → <code>finishSaveJob</code>), <code>removeFromLibrary</code>.</td>
 </tr>
@@ -668,7 +692,7 @@ the first release. Only that release's page is requested at this point; other tr
 pushes a <em>hit target</em> (<code>{ rect, type, key, ... }</code>) onto <code>hitTargets</code>; mouse handlers look the target up with
 <code>findHitTarget</code>, and hover state is just "which target key is under the mouse". The grids share one renderer
 (<code>drawSectionedGrid</code>) built from variable-height <em>rows</em> (banner, section header, tile rows) so sections, the header
-image, partially visible rows and the index all work the same in both tabs.</p>
+image, partially visible rows and the index all work the same in every grid tab.</p>
 <p><strong>Playback pipeline.</strong> <code>playTrack</code> → <code>requestAdd</code> downloads the file (unless a saved copy exists) →
 <code>fb.AddLocationsAsync</code> → <code>on_locations_added</code> writes tags with <code>UpdateFileInfoFromJSON</code>, replaces the Bandcamp
 playlist and waits for <code>on_metadb_changed</code> (or a short timeout) before starting playback, so foobar2000 and
@@ -765,7 +789,7 @@ text levels); all drawing uses <code>C.*</code> roles. <code>on_colours_changed<
 </ul>
 <h2 id="a-note-on-bandcamp-and-artists">A note on Bandcamp and artists</h2>
 <p>The panel reads public Bandcamp pages and uses the <strong>streams Bandcamp itself serves for listening</strong> (128 kbps MP3).
-"Save to local library" keeps copies of those streams for personal, offline listening; they are not the purchased
+"Save offline" keeps copies of those streams for personal, offline listening; they are not the purchased
 high-quality downloads. Please respect Bandcamp's terms of use, do not redistribute the files, and <strong>support the artists
 and labels you enjoy by buying their music</strong>.</p>
 </main>
