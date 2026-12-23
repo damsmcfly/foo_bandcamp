@@ -129,7 +129,7 @@ let state = {
     gridAnchor: null,     // release of the last plain or Ctrl click in a grid: start of a Shift + click range
     filterText: "",       // the filter box of the grids: only releases whose title / artist contain these words are shown
     filterFocused: false, // the filter box has the keyboard
-    resume: null,         // where playback was last: { url, idx, time, title, artist, artUrl, type, track } (kept across restarts)
+    resume: null,         // where playback was last: { url, copy, idx, time, title, artist, artUrl, type, track } (kept across restarts)
     seekOnStart: null,    // { url, idx, time }: seek there when that track starts (Resume)
     tip: null,            // tooltip shown: { lines, x, y }
     tileSize: GRID_TILE_TARGET,  // preferred width of a cover tile in the grids (Settings)
@@ -147,11 +147,11 @@ let state = {
     loadingPage: false,
     pageToken: 0,
     cursorTrack: 0,       // track shown in the header and started by Play when nothing is playing
-    playing: null,        // { rel, idx } while one of our tracks is playing
+    playing: null,        // { rel, idx, entry, item } while one of our tracks is playing (item: its element of plItems)
     pending: null,        // the "play" job while its stream is being added to foobar (header: "Loading stream...")
     addJob: null,         // { rel, idx, mode, path } the track being downloaded / added ("play" = a click, "next" = lazy load)
     addTaskId: null,
-    plItems: [],          // mirror of the Bandcamp playlist: [{ rel, idx, path }]
+    plItems: [],          // mirror of the Bandcamp playlist: [{ rel, idx, path, entry }]
     nextFailed: {},       // "releaseUrl#idx" of tracks that could not be added (not retried)
     awaitMeta: null,      // { pl, path } a track waiting for its tags to be written before it starts
     coverImg: null,
@@ -1621,7 +1621,7 @@ function loadSavedState() {
             if (d.resume && typeof d.resume.url === "string" && typeof d.resume.idx === "number") {
                 const r = d.resume;
                 state.resume = {
-                    url: r.url, idx: Math.max(0, Math.floor(r.idx)), time: Math.max(0, Number(r.time) || 0),
+                    url: r.url, copy: Math.max(0, Math.floor(Number(r.copy) || 0)), idx: Math.max(0, Math.floor(r.idx)), time: Math.max(0, Number(r.time) || 0),
                     title: String(r.title || ""), artist: String(r.artist || ""), artUrl: String(r.artUrl || ""),
                     type: String(r.type || "album"), track: String(r.track || "")
                 };
@@ -1999,8 +1999,9 @@ function markTrackFailed(rel, idx) {
  * a saved release back in the library).
  * @param {Object} rel
  * @param {number} idx
+ * @param {Object} [entry] - playlist entry of the row
  */
-function retryTrack(rel, idx) {
+function retryTrack(rel, idx, entry) {
     if (!rel.info || !rel.info.tracks[idx]) return;
     const title = rel.info.tracks[idx].title;
     if (rel.failed) delete rel.failed[idx];
@@ -2009,7 +2010,7 @@ function retryTrack(rel, idx) {
     window.Repaint();
     refreshStreams(rel, function () {
         if (trackPlayable(rel, idx)) {
-            playTrack(rel, idx);
+            playTrack(rel, idx, entry);
         } else {
             markTrackFailed(rel, idx);
             showStatusNotice("Still not available: " + title);
@@ -2039,11 +2040,12 @@ function whenLoaded(rel, cb, tries) {
  * "Play release": puts the release in the playlist (at the end, if it is not there yet) and plays its first
  * playable track.
  * @param {Object} rel
+ * @param {Object} [entry] - the playlist entry to play, when the release may be there more than once
  */
-function playRelease(rel) {
+function playRelease(rel, entry) {
     if (!rel) return;
     if (!queueFind(rel.url)) addToQueue(rel);
-    const q = queueFind(rel.url);
+    const q = liveEntry(rel, entry);
     if (!q) return;
     const r = q.rel;
     whenLoaded(r, function () {
@@ -2055,7 +2057,7 @@ function playRelease(rel) {
         for (let i = 0; i < ord.length; i++) {
             if (trackPlayable(r, ord[i])) {
                 q.expanded = true;
-                playTrack(r, ord[i]);
+                playTrack(r, ord[i], q);
                 return;
             }
         }
@@ -2066,20 +2068,20 @@ function playRelease(rel) {
 /**
  * Appends several releases to the playlist at once (one notice). Their tracklists are not requested now (that
  * would mean one page per release, which Bandcamp limits): they load when a row is shown, expanded or played.
+ * Releases that are already there are added again.
  * @param {Object[]} list
  */
 function addManyToQueue(list) {
     let added = 0;
     for (let i = 0; i < list.length; i++) {
         const rel = list[i];
-        if (!rel || queueFind(rel.url)) continue;
-        state.queue.push({ rel: rel, expanded: false, order: null, custom: false, savedOrder: null });
+        if (!rel) continue;
+        pushEntry(rel);
         added++;
     }
-    if (added > 0) saveQueue();
-    const already = list.length - added;
-    showStatusNotice(added === 0 ? "Already in the playlist" :
-        "Added " + added + " release" + (added === 1 ? "" : "s") + " to the playlist" + (already > 0 ? " (" + already + " already there)" : ""));
+    if (added === 0) return;
+    saveQueue();
+    showStatusNotice("Added " + added + " release" + (added === 1 ? "" : "s") + " to the playlist");
     window.Repaint();
 }
 
@@ -2154,7 +2156,8 @@ function pumpFetchQueue() {
 
 
 // ===================== Playlist (the releases added by the user) =====================
-// state.queue holds one entry per release: { rel, expanded, order, custom, savedOrder }
+// state.queue holds one entry per added release: { rel, expanded, order, custom, savedOrder }. A release can be added
+// several times: its entries share the same rel, but each has its own track order and is played on its own.
 //   rel        the release (shared with the catalogue when it is on the loaded page)
 //   expanded   its tracklist is shown
 //   order      indexes into rel.info.tracks, in playlist order (tracks can be removed and reordered); built when
@@ -2163,7 +2166,7 @@ function pumpFetchQueue() {
 //   savedOrder order restored from disk, applied when the tracklist is known
 
 /**
- * Index in state.queue of the entry of the release with this URL, or -1.
+ * Index in state.queue of the first entry of the release with this URL, or -1.
  * @param {string} url
  * @returns {number}
  */
@@ -2175,13 +2178,37 @@ function queueIndexOf(url) {
 }
 
 /**
- * The playlist entry of the release with this URL, or null.
+ * The first playlist entry of the release with this URL, or null.
  * @param {string} url
  * @returns {Object|null}
  */
 function queueFind(url) {
     const i = queueIndexOf(url);
     return i >= 0 ? state.queue[i] : null;
+}
+
+/**
+ * The given playlist entry while it is still in the playlist, otherwise (removed, or not known) the first entry
+ * of the release, or null.
+ * @param {Object} rel
+ * @param {Object|null} [entry]
+ * @returns {Object|null}
+ */
+function liveEntry(rel, entry) {
+    return entry && state.queue.indexOf(entry) >= 0 ? entry : queueFind(rel.url);
+}
+
+/**
+ * Appends a new entry for a release to state.queue. Another entry of the same release shares its object, so the
+ * tracklist is loaded once.
+ * @param {Object} rel
+ * @returns {Object} the new entry
+ */
+function pushEntry(rel) {
+    const same = queueFind(rel.url);
+    const q = { rel: same ? same.rel : rel, expanded: false, order: null, custom: false, savedOrder: null };
+    state.queue.push(q);
+    return q;
 }
 
 /**
@@ -2247,19 +2274,15 @@ function entryDuration(q) {
 
 /**
  * Appends a release to the end of the playlist (the order of adding is kept) and tells the user in the
- * header. A release that is already there is not added twice.
+ * header. A release that is already there is added again.
  * @param {Object} rel
  */
 function addToQueue(rel) {
     if (!rel) return;
-    if (queueFind(rel.url)) {
-        showStatusNotice("Already in the playlist: " + rel.title);
-        return;
-    }
-    state.queue.push({ rel: rel, expanded: false, order: null, custom: false, savedOrder: null });
-    queueFetch(rel); // its tracklist gives the duration shown on the release row
+    const again = !!queueFind(rel.url);
+    queueFetch(pushEntry(rel).rel); // its tracklist gives the duration shown on the release row
     saveQueue();
-    showStatusNotice("Added to playlist: " + rel.title);
+    showStatusNotice((again ? "Added to playlist again: " : "Added to playlist: ") + rel.title);
     window.Repaint();
 }
 
@@ -2290,10 +2313,7 @@ function resetUpcoming() {
     if (!p) return;
     const pl = playlistIsConsistent();
     if (pl < 0) return;
-    let pos = -1;
-    for (let i = 0; i < state.plItems.length; i++) {
-        if (state.plItems[i].rel === p.rel && state.plItems[i].idx === p.idx) { pos = i; break; }
-    }
+    const pos = state.plItems.indexOf(p.item);
     if (pos < 0) return;
     const after = [];
     for (let i = pos + 1; i < state.plItems.length; i++) after.push(i);
@@ -3642,7 +3662,7 @@ function removeFromLibrary(rel) {
  */
 function autoExpandCollapse() {
     const p = state.playing;
-    const entry = p ? queueFind(p.rel.url) : null;
+    const entry = p ? liveEntry(p.rel, p.entry) : null;
     if (entry === state.lastPlayingEntry) return;
     const prev = state.lastPlayingEntry;
     state.lastPlayingEntry = entry;
@@ -3698,8 +3718,9 @@ function loadQueue() {
         if (!Array.isArray(arr)) return;
         for (let i = 0; i < arr.length; i++) {
             const r = arr[i];
-            if (!r || typeof r.url !== "string" || typeof r.title !== "string" || queueFind(r.url)) continue;
-            let rel = libFind(r.url);
+            if (!r || typeof r.url !== "string" || typeof r.title !== "string") continue;
+            const same = queueFind(r.url); // the release is there more than once: share its object
+            let rel = same ? same.rel : libFind(r.url);
             for (let k = 0; !rel && k < state.releases.length; k++) {
                 if (state.releases[k].url === r.url) rel = state.releases[k];
             }
@@ -3733,7 +3754,7 @@ function loadQueue() {
 // The "Bandcamp Releases" playlist is filled lazily, one track at a time: a click downloads and plays that track
 // only; as soon as it starts, the next track of the release is downloaded and appended (see prefetchNext), so
 // foobar's own Next / Previous buttons work at once.
-// state.plItems mirrors the playlist: plItems[i] = { rel, idx, path } describes the item at position i.
+// state.plItems mirrors the playlist: plItems[i] = { rel, idx, path, entry } describes the item at position i.
 
 const DEBUG_LOG = false; // one console line per track: what foobar2000 knows about it (metadata, length)
 const TAGS_WAIT_MS = 2500; // how long to wait for foobar to finish writing the tags before playing anyway
@@ -4156,30 +4177,30 @@ function sweepPurgeList() {
  * A release that is not in the playlist simply continues with its own next streamable track.
  * @param {Object} rel
  * @param {number} idx
- * @returns {{rel: Object, idx: number}|null}
+ * @param {Object|null} [entry] - playlist entry the track is played from
+ * @returns {{rel: Object, idx: number, entry: Object|null}|null}
  */
-function getNextTrack(rel, idx) {
-    const qi = queueIndexOf(rel.url);
-    if (qi < 0) {
+function getNextTrack(rel, idx, entry) {
+    const q = liveEntry(rel, entry);
+    if (!q) {
         for (let i = idx + 1; rel.info && i < rel.info.tracks.length; i++) {
-            if (trackPlayable(rel, i)) return { rel: rel, idx: i };
+            if (trackPlayable(rel, i)) return { rel: rel, idx: i, entry: null };
         }
         return null;
     }
-    const q = state.queue[qi];
     const ord = entryOrder(q);
     const pos = ord.indexOf(idx);
     if (pos >= 0) {
         for (let i = pos + 1; i < ord.length; i++) {
-            if (trackPlayable(q.rel, ord[i])) return { rel: q.rel, idx: ord[i] };
+            if (trackPlayable(q.rel, ord[i])) return { rel: q.rel, idx: ord[i], entry: q };
         }
     }
-    for (let r = qi + 1; r < state.queue.length; r++) {
+    for (let r = state.queue.indexOf(q) + 1; r < state.queue.length; r++) {
         const nq = state.queue[r];
         if (nq.rel.info) {
             const o = entryOrder(nq);
             for (let i = 0; i < o.length; i++) {
-                if (trackPlayable(nq.rel, o[i])) return { rel: nq.rel, idx: o[i] };
+                if (trackPlayable(nq.rel, o[i])) return { rel: nq.rel, idx: o[i], entry: nq };
             }
         } else if (!nq.rel.error) {
             queueFetch(nq.rel); // added without its tracklist: load it, prefetchNext runs again when it is in
@@ -4250,9 +4271,10 @@ function applyMetadata(list, entries) {
  * @param {Object} rel
  * @param {number} idx
  * @param {string} mode - "play" | "next"
+ * @param {Object|null} entry - playlist entry the track is played from
  */
-function requestAdd(rel, idx, mode) {
-    const job = { rel: rel, idx: idx, mode: mode, path: localPathFor(rel, idx) };
+function requestAdd(rel, idx, mode, entry) {
+    const job = { rel: rel, idx: idx, entry: entry, mode: mode, path: localPathFor(rel, idx) };
     state.addJob = job;
     state.addTaskId = null;
     clearPendingTimer();
@@ -4334,12 +4356,28 @@ function startAdd(job) {
 }
 
 /**
+ * Position in state.plItems of a track of a playlist entry, or -1.
+ * @param {Object} rel
+ * @param {number} idx
+ * @param {Object|null} entry
+ * @returns {number}
+ */
+function plItemIndex(rel, idx, entry) {
+    for (let i = 0; i < state.plItems.length; i++) {
+        const e = state.plItems[i];
+        if (e.rel === rel && e.idx === idx && liveEntry(e.rel, e.entry) === entry) return i;
+    }
+    return -1;
+}
+
+/**
  * Starts playing a track of a release. A track that is already in the Bandcamp playlist is simply started;
  * otherwise the playlist is replaced by that single track once it is downloaded.
  * @param {Object} rel
  * @param {number} idx - track index in rel.info.tracks
+ * @param {Object|null} [entry] - playlist entry to play it from (default: the first one of the release)
  */
-function playTrack(rel, idx) {
+function playTrack(rel, idx, entry) {
     if (!rel || !rel.info) {
         showStatusNotice(rel && rel.loading ? "Tracklist is still loading" : "No tracklist loaded");
         return;
@@ -4351,19 +4389,16 @@ function playTrack(rel, idx) {
         return;
     }
 
+    const q = liveEntry(rel, entry);
     const pl = playlistIsConsistent();
-    if (pl >= 0) {
-        for (let i = 0; i < state.plItems.length; i++) {
-            const e = state.plItems[i];
-            if (e.rel === rel && e.idx === idx) {
-                cancelAwait();
-                plman.PlayingPlaylist = pl;
-                plman.ExecutePlaylistDefaultAction(pl, i);
-                return;
-            }
-        }
+    const at = pl >= 0 ? plItemIndex(rel, idx, q) : -1;
+    if (at >= 0) {
+        cancelAwait();
+        plman.PlayingPlaylist = pl;
+        plman.ExecutePlaylistDefaultAction(pl, at);
+        return;
     }
-    requestAdd(rel, idx, "play");
+    requestAdd(rel, idx, "play", q);
     window.Repaint();
 }
 
@@ -4418,7 +4453,7 @@ function on_locations_added(task_id, handle_list) {
         saveLibrary();
     }
 
-    const entry = { rel: job.rel, idx: job.idx, path: job.path };
+    const entry = { rel: job.rel, idx: job.idx, path: job.path, entry: job.entry };
     if (job.mode === "play") {
         const pl = getOrCreatePlaylist();
         plman.ClearPlaylist(pl);
@@ -4499,16 +4534,14 @@ function on_metadb_changed(handle_list, fromhook) {
 function prefetchNext() {
     const p = state.playing;
     if (!p || state.addJob) return;
-    const nx = getNextTrack(p.rel, p.idx);
+    const nx = getNextTrack(p.rel, p.idx, p.entry);
     if (!nx || state.nextFailed[nx.rel.url + "#" + nx.idx]) return;
     if (playlistIsConsistent() < 0) {
         dbg("cannot queue the next track: the Bandcamp playlist was changed");
         return;
     }
-    for (let i = 0; i < state.plItems.length; i++) {
-        if (state.plItems[i].rel === nx.rel && state.plItems[i].idx === nx.idx) return; // already queued
-    }
-    requestAdd(nx.rel, nx.idx, "next");
+    if (plItemIndex(nx.rel, nx.idx, nx.entry) >= 0) return; // already queued
+    requestAdd(nx.rel, nx.idx, "next", nx.entry);
 }
 
 /**
@@ -4516,24 +4549,25 @@ function prefetchNext() {
  * to the next track of the release, this starts it (from the playlist if it is already there, otherwise it
  * is downloaded first). This is the safety net behind the lazy loading (foobar does not always go on by itself).
  * @param {number} reason - 0 user, 1 end of track / playlist, 2 starting another track
- * @param {{rel: Object, idx: number}|null} last - the track that was playing
+ * @param {{rel: Object, idx: number, entry: Object|null}|null} last - the track that was playing
  */
 function continueAfterEnd(reason, last) {
     dbg("playback stopped (reason " + reason + ", " + state.plItems.length + " playlist items)");
     if (reason !== 1 || !last) return;
     try { if (fb.StopAfterCurrent) return; } catch (e) {}
-    const nx = getNextTrack(last.rel, last.idx);
+    const nx = getNextTrack(last.rel, last.idx, last.entry);
     if (!nx) {
         dbg("end of the release");
         return;
     }
     dbg("playback ended without a next track: starting track #" + nx.rel.info.tracks[nx.idx].num);
-    playTrack(nx.rel, nx.idx);
+    playTrack(nx.rel, nx.idx, nx.entry);
 }
 
 /**
  * Works out which track of which release foobar is playing (state.playing), by matching its path with the
- * playlist items added by this panel.
+ * playlist items added by this panel. The same file can be there twice (a release added again), so the item at
+ * foobar's playing position is looked at first.
  */
 function syncPlaying() {
     state.playing = null;
@@ -4541,14 +4575,16 @@ function syncPlaying() {
     const h = fb.GetNowPlaying();
     if (!h || !h.Path) return;
     const key = pathKey(h.Path);
-    for (let i = 0; i < state.plItems.length; i++) {
-        const e = state.plItems[i];
-        if (pathKey(e.path) === key) {
-            state.playing = { rel: e.rel, idx: e.idx };
-            if (e.rel === getSelectedRelease()) state.cursorTrack = e.idx;
-            return;
-        }
-    }
+    const isIt = function (e) { return !!e && pathKey(e.path) === key; };
+    let item = null;
+    try {
+        const loc = plman.GetPlayingItemLocation();
+        if (loc.IsValid && loc.PlaylistIndex === findPlaylist()) item = state.plItems[loc.PlaylistItemIndex];
+    } catch (e) {}
+    if (!isIt(item)) item = state.plItems.find(isIt);
+    if (!item) return;
+    state.playing = { rel: item.rel, idx: item.idx, entry: item.entry, item: item };
+    if (item.rel === getSelectedRelease()) state.cursorTrack = item.idx;
 }
 
 /**
@@ -5058,8 +5094,8 @@ function on_playback_stop(reason) {
     if (reason !== 2) {
         const last = state.playing;
         state.playing = null;
-        if (reason === 1 && last && !getNextTrack(last.rel, last.idx)) { // the last release finished: collapse it
-            const q = queueFind(last.rel.url);
+        if (reason === 1 && last && !getNextTrack(last.rel, last.idx, last.entry)) { // the last release finished: collapse it
+            const q = liveEntry(last.rel, last.entry);
             if (q) q.expanded = false;
             state.lastPlayingEntry = null;
             clampScrollOffset();
@@ -5087,7 +5123,7 @@ function updateResume(time) {
     const r = p.rel;
     const t = r.info && r.info.tracks[p.idx];
     state.resume = {
-        url: r.url, idx: p.idx, time: Math.max(0, Math.floor(time || 0)),
+        url: r.url, copy: Math.max(0, queueCopies(r.url).indexOf(liveEntry(r, p.entry))), idx: p.idx, time: Math.max(0, Math.floor(time || 0)),
         title: r.title || "", artist: r.artist || (r.info && r.info.artist) || "", artUrl: r.artUrl || "",
         type: r.type || "album", track: t ? t.title : ""
     };
@@ -5115,6 +5151,24 @@ function on_playback_seek(time) {
 }
 
 /**
+ * The playlist entries of the release with this URL, in playlist order.
+ * @param {string} url
+ * @returns {Object[]}
+ */
+function queueCopies(url) {
+    return state.queue.filter(function (q) { return q.rel.url === url; });
+}
+
+/**
+ * The playlist entry of the resume point (the first one of its release if that copy is gone), or null.
+ * @returns {Object|null}
+ */
+function resumeEntry() {
+    const copies = queueCopies(state.resume.url);
+    return copies[state.resume.copy] || copies[0] || null;
+}
+
+/**
  * The release of the resume point: the one already known (playlist, library, catalogue) or a new one.
  * @returns {Object|null}
  */
@@ -5137,7 +5191,7 @@ function resumeRelease() {
 function prepareResume() {
     if (!state.resume || state.playing) return;
     const rel = resumeRelease();
-    const q = queueFind(rel.url);
+    const q = resumeEntry();
     if (q) q.expanded = true;
     state.selRel = rel;
     state.cursorTrack = state.resume.idx;
@@ -5153,7 +5207,7 @@ function resumePlayback() {
     if (!r) return;
     let rel = resumeRelease();
     if (!queueFind(rel.url)) addToQueue(rel);
-    const q = queueFind(rel.url);
+    const q = resumeEntry();
     rel = q.rel;
     showStatusNotice("Resuming " + (r.track || rel.title) + " at " + formatDuration(r.time));
     whenLoaded(rel, function () {
@@ -5163,7 +5217,7 @@ function resumePlayback() {
         }
         q.expanded = true;
         state.seekOnStart = { url: rel.url, idx: r.idx, time: r.time };
-        playTrack(rel, r.idx);
+        playTrack(rel, r.idx, q);
     });
 }
 
@@ -5392,7 +5446,7 @@ function on_mouse_lbtn_up(x, y, mask) {
         gridClickSelect(hit.rel, mk.shift, mk.ctrl);
         selectRelease(hit.rel);
     } else if (hit.type === "retrytrack") {
-        retryTrack(hit.rel, hit.idx);
+        retryTrack(hit.rel, hit.idx, hit.entry);
     } else if (hit.type === "retryrelease") {
         hit.rel.error = "";
         fetchRelease(hit.rel);
@@ -5438,6 +5492,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
     const startIdx = state.scrollOffset;
     const endIdx = Math.min(rows.length, startIdx + maxVisibleRows);
     const dragSrc = state.drag ? state.drag.src : null;
+    const playingEntry = state.playing ? liveEntry(state.playing.rel, state.playing.entry) : null;
     playlistLayout.contentW = contentW;
     playlistLayout.atEnd = endIdx >= rows.length;
     playlistLayout.endY = listY + (endIdx - startIdx) * TRACK_ROW_H;
@@ -5461,7 +5516,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
             const key = "head:" + row.ei;
             const isHov = (hoveredKey === key);
             const isOpen = !!q.expanded;
-            const isPlayingRel = !!(state.playing && state.playing.rel.url === rel.url);
+            const isPlayingRel = playingEntry === q;
 
             // "Save offline" button (its hit target comes first, so it wins over the row)
             const durW = 64;
@@ -5542,7 +5597,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
         const playable = trackPlayable(rel, row.idx);
         const rowKey = "track:" + row.ei + ":" + row.idx;
         const isHov = (hoveredKey === rowKey);
-        const isCur = !!(state.playing && state.playing.rel.url === rel.url && state.playing.idx === row.idx);
+        const isCur = playingEntry === q && state.playing.idx === row.idx;
         hitTargets.push({ rect: rowRect, type: "track", key: rowKey, entry: q, idx: row.idx, pos: row.pos, label: "Track" });
 
         gr.FillSolidRect(
@@ -5570,7 +5625,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
             durW = 92;
             const rk = "retrytrack:" + row.ei + ":" + row.idx;
             const rr = { x: rightEdge - durW, y: ry + Math.floor((TRACK_ROW_H - 20) / 2), w: durW, h: 20 };
-            hitTargets.unshift({ rect: rr, type: "retrytrack", key: rk, rel: rel, idx: row.idx, label: "Retry" }); // wins over the row
+            hitTargets.unshift({ rect: rr, type: "retrytrack", key: rk, entry: q, rel: rel, idx: row.idx, label: "Retry" }); // wins over the row
             const rh = hoveredKey === rk;
             gr.FillSolidRect(rr.x, rr.y, rr.w, rr.h, rh ? 0xFF4A2A2A : 0xFF3A2222);
             gr.DrawRect(rr.x, rr.y, rr.w, rr.h, 1, 0xFFB3343F);
@@ -6954,7 +7009,7 @@ function on_mouse_lbtn_dblclk(x, y, mask) {
     }
     const hit = findHitTarget(x, y);
     if (hit && hit.type === "track") {
-        playTrack(hit.entry.rel, hit.idx);
+        playTrack(hit.entry.rel, hit.idx, hit.entry);
     } else if (hit && hit.type === "head") { // a release of the playlist: show / hide its tracks
         const mk = modifierKeys(mask);
         if (mk.shift || mk.ctrl) return; // these only change the selection
@@ -6966,7 +7021,7 @@ function on_mouse_lbtn_dblclk(x, y, mask) {
 }
 
 /**
- * Middle click on a release of a grid (artist / label tab or Local Library) adds it to the end of the playlist.
+ * Middle click on a release of a grid (artist / label tab or Local Library) adds it to the end of the playlist (again, if it is already there).
  * @param {number} x
  * @param {number} y
  * @param {number} mask
@@ -7212,8 +7267,8 @@ function playlistRowMenu(x, y, hit) {
     const id = showContextMenu(x, y, items);
     if (id === 1) removeSelectedRows();
     else if (id === 2) removeEntry(hit.entry);
-    else if (id === 3) playRelease(hit.entry.rel);
-    else if (id === 4) playTrack(hit.entry.rel, hit.idx);
+    else if (id === 3) playRelease(hit.entry.rel, hit.entry);
+    else if (id === 4) playTrack(hit.entry.rel, hit.idx, hit.entry);
     else if (id === 5) removeTrack(hit.entry, hit.idx);
     else playlistCommonAction(id);
     return true;
@@ -7252,7 +7307,7 @@ function gridTileMenu(x, y, rel) {
     } else {
         const sb = saveButtonState(rel);
         items.push({ id: 4, text: "Play release" });
-        items.push({ id: 1, text: "Send to Bandcamp playlist", disabled: !!queueFind(rel.url) });
+        items.push({ id: 1, text: "Send to Bandcamp playlist" + (queueFind(rel.url) ? " again" : "") });
         if (isLib) items.push({ id: 2, text: "Remove from saved releases (deletes files)" });
         else items.push({ id: 3, text: sb.state === "save" ? "Save release offline" : "Saved offline", disabled: sb.state !== "save" });
         if (sb.state === "retry") items.push({ id: 5, text: "Retry failed tracks" });
