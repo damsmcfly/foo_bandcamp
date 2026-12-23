@@ -1,11 +1,16 @@
 // ==PREPROCESSOR==
 // @name "foo_bandcamp"
+// @version "1.1"
 // @author "damsmcfly"
 // ==/PREPROCESSOR==
 
-// foo_bandcamp: Bandcamp release browser for JSplitter (foobar2000). MIT License, Copyright (c) 2026 damsmcfly.
-// Type an artist's or label's Bandcamp URL, press GO, browse its releases,
-// add them to the playlist and double-click a track to play it.
+// foo_bandcamp 1.1: Bandcamp release browser for JSplitter (foobar2000).
+// https://github.com/damsmcfly/foo_bandcamp
+// MIT License, Copyright (c) 2026 damsmcfly.
+//
+// Type an artist's or label's Bandcamp URL, press GO and browse its releases. Add them to the playlist and
+// double-click a track to play it, save releases offline to play them from your disk without a connection,
+// and keep the pages you like in your favorites.
 
 const PLAYLIST_NAME = "Bandcamp Releases";
 const PLAY_PENDING_TIMEOUT_MS = 30000;
@@ -13,9 +18,14 @@ const HEADER_HEIGHT = 96; // default height of the header (Settings: state.heade
 const TRACK_ROW_H = 36;
 const THUMB_SIZE = 32; // size of the cover thumbnail in the tracklist
 const SCROLL_STEP_ROWS = 5;
-const FOOT_H = 20;
-const URL_HISTORY_MAX = 10; // pages remembered in the history of the URL box
-const FETCH_PARALLEL = 4;   // tracklists loaded at the same time by "ALL RELEASES"
+const FOOT_H = 24;
+const TAB_H = 30;         // height of the tabs
+const TAB_RADIUS = 6;     // radius of their top corners
+const TAB_NAME_MAX = 25;  // characters of the artist / label name shown in its tab
+const TOOLBAR_H = 28;     // row of buttons at the top of a panel (sort menu, library folder)
+const HEART_RED = 0xFFE53945;
+const URL_HISTORY_MAX = 15; // pages remembered in the history of the URL box
+const FETCH_PARALLEL = 4;   // tracklists loaded at the same time
 const GRID_TILE_TARGET = 116; // default preferred width of a cover tile in the grid view (Settings: state.tileSize)
 const TILE_SIZES = [{ px: 90, label: "Small" }, { px: 116, label: "Medium" }, { px: 150, label: "Large" }, { px: 200, label: "Extra large" }];
 const HEADER_SIZES = [{ px: 84, label: "Compact" }, { px: 96, label: "Normal" }, { px: 120, label: "Tall" }];
@@ -36,7 +46,7 @@ const FLAGS_BTN = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
 const FLAGS_RIGHT = DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
 
 const DEFAULT_NAMING = "<ARTIST>\\<ARTIST> - <YEAR> - <ALBUM>\\<TRACKNUMBER> - <TITLE>"; // how saved files are named
-const DEFAULT_INDEX_THRESHOLD = 10; // the alphabetical index of All Releases appears above this many releases
+const DEFAULT_INDEX_THRESHOLD = 10; // the alphabetical index of artist / label tab appears above this many releases
 const STATE_DIR = fb.ProfilePath + "bandcamp-cache\\"; // fixed: settings, release lists and the playlist
 const DEFAULT_SAVE_DIR = STATE_DIR;
 
@@ -93,23 +103,27 @@ const CONFIG_FILE = STATE_DIR + "config.json";
 const RELEASES_FILE = STATE_DIR + "releases.json";
 const SAVE_PARALLEL = 2; // tracks downloaded at the same time when a release is saved
 const QUEUE_FILE = STATE_DIR + "playlist.json"; // the releases of the Playlist tab, in the order they were added
+const FAVORITES_FILE = STATE_DIR + "favorites.json"; // the artist / label pages of the Favorites tab
 
 let state = {
-    sortAll: "auto",                          // sort of the All Releases grid: auto | name | artist | date
+    sortAll: "auto",                          // sort of the artist / label tab grid: auto | name | artist | date
     sortLib: "artist",                        // sort of the Local Library grid: name | artist | date
     naming: DEFAULT_NAMING,                   // template of the paths of saved files (Settings)
-    indexThreshold: DEFAULT_INDEX_THRESHOLD,  // letter sections + index in All Releases above this many releases
+    indexThreshold: DEFAULT_INDEX_THRESHOLD,  // letter sections + index in artist / label tab above this many releases
     pageKind: "artist",   // "label" (sorted by artist, A-Z index) or "artist" (sorted by year, year index)
     headerUrl: "",       // header image of the Bandcamp page ("" = none)
     headerImg: null,      // that image once loaded
     headerPath: "",
     baseUrl: "",          // origin of the loaded page, e.g. https://artist.bandcamp.com
     pageTitle: "",        // artist / label name
+    bandPhoto: "",        // profile picture of the loaded page ("" = none / unknown)
     releases: [],         // [{url, title, artist, type, artUrl, info, loading, error}]
     multiArtist: false,   // true on a label page (releases by several artists)
-    tab: "all",           // "all" = grid of the whole catalogue, "playlist" = the releases added to the playlist, "lib" = local library
+    tab: "all",           // "all" = grid of the whole catalogue, "playlist" = the releases added to the playlist, "lib" = local library, "fav" = favorite pages
     library: [],          // releases saved to the local library (their tracks are files in MUSIC_DIR)
     libScroll: 0,         // first visible row of the local library grid
+    favorites: [],        // favorite artist / label pages: [{ url, title, artist, artUrl }] (artist = the address, second line of the tile)
+    favScroll: 0,         // first visible row of the favorites grid
     selRel: null,         // release clicked in the grid / expanded in the playlist: what the header shows when idle
     gridSelList: [],      // releases highlighted in the grids (click, Ctrl / Shift + click); a click beside the tiles clears them
     gridAnchor: null,     // release of the last plain or Ctrl click in a grid: start of a Shift + click range
@@ -166,7 +180,8 @@ const fontNotice = gdi.Font("Segoe UI", 10, 0);
 const fontBtn = gdi.Font("Segoe UI", 10, 1);
 const fontDiscogsBtn = gdi.Font("Segoe UI", 9, 1);
 const fontFeedBtn = gdi.Font("Segoe UI", 10, 0);
-const fontSecHeader = gdi.Font("Segoe UI", 10, 1);
+const fontTabMedium = gdi.Font("Segoe UI", 13, 1); // text of the tabs; the small one is for narrow panels
+const fontTabSmall = gdi.Font("Segoe UI", 11, 1);
 const fontHistMain = gdi.Font("Segoe UI", 12, 0);
 const fontHistSub = gdi.Font("Segoe UI", 10, 2);
 const fontIndex = gdi.Font("Segoe UI", 8, 1); // letters of the library index
@@ -184,15 +199,15 @@ let resumeBtnRect = { x: 0, y: 0, w: 0, h: FOOT_H, visible: false }; // footer: 
 let tipTargets = []; // texts cut by an ellipsis in the last paint: [{ rect, lines, key }] (tooltips)
 let tipTimer = null;
 let tipKey = null;
-let sortBtnRect = { x: 0, y: 0, w: 120, h: 20, visible: false };      // tab bar, right: the sort menu of the grids
+let sortBtnRect = { x: 0, y: 0, w: 120, h: 20, visible: false };      // toolbar of the grids, right: the sort menu
 let bcBtnRect = { x: 0, y: 0, w: 72, h: 22, visible: false };       // header: the release's Bandcamp page
 let settingsBtnRect = { x: 0, y: 0, w: 60, h: FOOT_H, visible: false }; // footer, bottom left
-let openFolderRect = { x: 0, y: 0, w: 120, h: 20, visible: false };    // Local Library: open the library folder
-let emptyBtnRect = { x: 0, y: 0, w: 100, h: 20, visible: false };     // tab bar, right (Playlist tab): empty the playlist
-let tabRects = []; // [{x, y, w, h, id}] of the two tabs
+let openFolderRect = { x: 0, y: 0, w: 120, h: 20, visible: false };    // toolbar of the saved releases: open the library folder
+let tabRects = []; // [{x, y, w, h, id}] of the tabs
 let gridInfo = null; // { rowsVisible, totalRows, maxScroll } of the grid drawn last, null when the grid is not shown
 let sectionLayout = { heads: {}, maxScroll: 0 }; // grid drawn last: row index of the header of each section, last scroll position
 let linkBtnRect = { x: 0, y: 0, w: 70, h: FOOT_H, visible: false };
+let favBtnRect = { x: 0, y: 0, w: 0, h: FOOT_H, visible: false };     // footer, heart: adds / removes the loaded page to / from the favorites
 let playlistLayout = { items: [], endY: 0, atEnd: false, contentW: 0 }; // rows drawn last, for drag and drop
 let goBtnRect = { x: 0, y: 0, w: 36, h: FOOT_H, visible: false };
 let listRect = { x: 0, y: 0, w: 0, h: 0, visibleRows: 0 };
@@ -1064,6 +1079,65 @@ function drawLogo(gr, x, y, size) {
     }
 }
 
+const HEART_SVG_PATH = "M12 20.7l-1.3-1.2C5.6 14.9 2.6 12.1 2.6 8.6 2.6 5.8 4.8 3.6 7.6 3.6c1.7 0 3.4.8 4.4 2.1 1-1.3 2.7-2.1 4.4-2.1 2.8 0 5 2.2 5 5 0 3.5-3 6.3-8.1 10.9z";
+let iconCache = {}; // "name|size|colour" -> GdiBitmap, null when the SVG could not be loaded
+
+/**
+ * Outline of a cog in a 24 x 24 box: eight teeth and a round hole (to be filled with the even-odd rule).
+ * @returns {string} SVG path
+ */
+function cogPath() {
+    const pts = [];
+    for (let i = 0; i < 8; i++) {
+        const mid = i * Math.PI / 4;
+        const corners = [[-0.27, 7.8], [-0.17, 11], [0.17, 11], [0.27, 7.8]]; // angle from the middle of the tooth, radius
+        for (let k = 0; k < corners.length; k++) {
+            const a = mid + corners[k][0];
+            pts.push((12 + corners[k][1] * Math.sin(a)).toFixed(2) + " " + (12 - corners[k][1] * Math.cos(a)).toFixed(2));
+        }
+    }
+    return "M" + pts.join("L") + "ZM15.6 12A3.6 3.6 0 1 0 8.4 12A3.6 3.6 0 1 0 15.6 12Z";
+}
+
+/**
+ * Draws a small icon.
+ * @param {GdiGraphics} gr
+ * @param {string} name - "heart" (outline), "heartfull", "info" or "cog"
+ * @param {number} x
+ * @param {number} y
+ * @param {number} size - side in px
+ * @param {number} col
+ */
+function drawIcon(gr, name, x, y, size, col) {
+    const ck = name + "|" + size + "|" + col;
+    if (iconCache[ck] === undefined) {
+        const c = themeHex(col);
+        let body = "";
+        if (name === "info") {
+            body = '<circle cx="12" cy="12" r="10.5" fill="none" stroke="' + c + '" stroke-width="1.8"/>' +
+                '<circle cx="12" cy="7.2" r="1.5" fill="' + c + '"/><rect x="10.8" y="10.4" width="2.4" height="7.4" fill="' + c + '"/>';
+        } else if (name === "cog") {
+            body = '<path d="' + cogPath() + '" fill="' + c + '" fill-rule="evenodd"/>';
+        } else {
+            body = '<path d="' + HEART_SVG_PATH + '" fill="' + (name === "heartfull" ? c : "none") + '" stroke="' + c + '" stroke-width="2.2"/>';
+        }
+        let img = null;
+        try {
+            img = gdi.LoadSVG('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' + body + '</svg>', size);
+        } catch (e) {
+            console.log("Bandcamp panel icon error:", e);
+        }
+        iconCache[ck] = img || null;
+    }
+    const img = iconCache[ck];
+    if (img) {
+        gr.DrawImage(img, x, y, size, size, 0, 0, img.Width, img.Height);
+    } else { // no SVG support: a character instead
+        const chars = { info: "i", cog: "\u2699", heartfull: "\u2665", heart: "\u2661" };
+        gr.GdiDrawText(chars[name], fontArtist, col, x - 2, y - 2, size + 4, size + 4, FLAGS_BTN);
+    }
+}
+
 /**
  * Deletes every cached thumbnail file (they are cheap to download again).
  */
@@ -1311,6 +1385,29 @@ function parseHeaderUrl(html, origin) {
 }
 
 /**
+ * The profile picture of a Bandcamp artist or label page (img.band-photo), "" when the page has none. The page
+ * shows a small version that links to the big one: the big one is taken. Without that image, og:image is used
+ * when it is a picture of the artist (cover art has an "a" before its number: /img/a123_10.jpg).
+ * @param {string} html
+ * @param {string} origin
+ * @returns {string} absolute image URL
+ */
+function parseBandPhoto(html, origin) {
+    const tag = /<img\b[^>]*\bclass\s*=\s*["'](?:[^"']*\s)?band-photo(?:\s[^"']*)?["'][^>]*>/i.exec(html);
+    if (tag) {
+        // the link around the image, when nothing but white space separates them
+        const link = html.substring(Math.max(0, tag.index - 600), tag.index).match(/<a\b[^>]*\shref\s*=\s*["']([^"']+)["'][^>]*>\s*$/i);
+        if (link && /\/img\/\d+_\d+\.\w+/.test(link[1])) return absoluteUrl(link[1], origin);
+        const src = tag[0].match(/\ssrc\s*=\s*["']([^"']+)["']/i);
+        if (src && !/^data:/i.test(src[1])) {
+            return absoluteUrl(src[1], origin).replace(/(\/img\/\d+)_\d+(\.\w+)$/, "$1_10$2"); // 10 = the big version
+        }
+    }
+    const og = metaContent(html, "og:image");
+    return /\/img\/\d+_\d+\.\w+/.test(og) ? absoluteUrl(og, origin) : "";
+}
+
+/**
  * Canonical URL of a page (og:url, else <link rel="canonical">), "" if none.
  * @param {string} html
  * @returns {string}
@@ -1490,6 +1587,7 @@ function saveReleaseCache() {
             pageTitle: state.pageTitle,
             kind: state.pageKind,
             headerUrl: state.headerUrl,
+            bandPhoto: state.bandPhoto,
             releases: state.releases.map(function (r) {
                 return { url: r.url, title: r.title, artist: r.artist, type: r.type, artUrl: r.artUrl, year: r.year || "" };
             })
@@ -1548,6 +1646,7 @@ function loadSavedState() {
                 state.pageTitle = typeof d.pageTitle === "string" ? d.pageTitle : "";
                 state.pageKind = d.kind === "label" ? "label" : "artist";
                 loadHeaderImage(typeof d.headerUrl === "string" ? d.headerUrl : "");
+                state.bandPhoto = typeof d.bandPhoto === "string" ? d.bandPhoto : "";
                 state.releases = d.releases.filter(function (r) {
                     return r && typeof r.url === "string" && typeof r.title === "string";
                 }).map(function (r) {
@@ -1570,6 +1669,7 @@ function loadSavedState() {
     }
     computeMultiArtist();
     loadLibrary();
+    loadFavorites();
     // releases of the cached catalogue that are in the local library use the library's object (it knows the files)
     state.releases = state.releases.map(function (r) { return libFind(r.url) || r; });
     loadQueue();
@@ -1618,7 +1718,7 @@ function releaseLabel(rel) {
 
 /**
  * Loads the Bandcamp page typed in the URL box: gets the artist's /music page (the root page as a fallback),
- * reads all releases and shows them in the All Releases tab (the first, newest release goes to the header).
+ * reads all releases and shows them in the artist / label tab (the first, newest release goes to the header).
  */
 function loadBandcamp() {
     const base = normalizeBandcampUrl(state.urlText);
@@ -1642,6 +1742,7 @@ function loadBandcamp() {
                 list = parseArtistPage(text, base, candidates[i], title);
                 if (!list.kind) list.kind = "artist"; // a single release, or releases found from links
                 list.headerUrl = parseHeaderUrl(text, base);
+                list.bandPhoto = parseBandPhoto(text, base);
             }
             if (list.length === 0 && i + 1 < candidates.length) {
                 attempt(i + 1);
@@ -1661,7 +1762,7 @@ function loadBandcamp() {
 
 /**
  * Installs a freshly loaded release list (releases that are already in the playlist keep their object, so
- * their loaded tracklist is shared) and shows it in the All Releases tab.
+ * their loaded tracklist is shared) and shows it in the artist / label tab.
  * @param {string} base
  * @param {string} title
  * @param {Object[]} list
@@ -1674,10 +1775,13 @@ function applyReleases(base, title, list) {
     state.pageTitle = title;
     state.pageKind = list.kind || "artist";
     loadHeaderImage(list.headerUrl || "");
+    state.bandPhoto = list.bandPhoto || "";
+    refreshFavorite(base, title, state.bandPhoto);
     state.releases = list.map(function (r) {
         const q = queueFind(r.url);
         return q ? q.rel : (libFind(r.url) || r); // a saved release plays from its files
     });
+    if (state.tab !== "all") clearGridSelection();
     state.tab = "all";
     state.gridScroll = 0;
     computeMultiArtist();
@@ -1717,6 +1821,18 @@ function pickUrlHistory(i) {
 }
 
 /**
+ * Removes one page from the URL box history; the list stays unrolled.
+ * @param {number} i - index in state.urlHistory
+ */
+function removeUrlHistory(i) {
+    state.urlHistory.splice(i, 1);
+    state.histHover = -1;
+    state.hoveredTarget = null;
+    saveConfig();
+    window.Repaint();
+}
+
+/**
  * Is the history list unrolled above the URL box?
  * @returns {boolean}
  */
@@ -1753,12 +1869,19 @@ function drawUrlHistory(gr, hoveredKey) {
         const ry = histRect.y + 1 + i * rowH;
         const rect = { x: histRect.x + 1, y: ry, w: w - 2, h: rowH };
         const key = "history:" + i;
+        const delW = 22;
+        const delRect = { x: rect.x + rect.w - delW, y: ry, w: delW, h: rowH - 1 }; // the "x" that removes the line
+        const delKey = "historydel:" + i;
+        const isDelHov = (hoveredKey === delKey);
+        targets.push({ rect: delRect, type: "historydel", key: delKey, index: i, value: "", label: "Remove from history" });
         targets.push({ rect: rect, type: "history", key: key, index: i, value: "", label: "History" });
-        const isHov = (hoveredKey === key) || state.histHover === i;
+        const isHov = (hoveredKey === key) || isDelHov || state.histHover === i;
         gr.FillSolidRect(rect.x, ry, rect.w, rowH, isHov ? C.hoverFill : (i % 2 === 0 ? C.ctrlBg : C.bg));
         const host = it.url.replace(/^https?:\/\//i, "");
         let tx = rect.x + 8;
-        const right = rect.x + rect.w - 8;
+        if (isDelHov) gr.FillSolidRect(delRect.x, delRect.y, delRect.w, rowH, 0xFFB3343F);
+        gr.GdiDrawText("\u00D7", fontBtn, isDelHov ? 0xFFFFFFFF : C.textDim, delRect.x, ry, delW, rowH, FLAGS_BTN);
+        const right = delRect.x - 6;
         if (it.title) {
             const tw = Math.min(measureTextWidth(gr, it.title, fontFeedBtn), Math.max(40, Math.floor((right - tx) * 0.6)));
             gr.GdiDrawText(it.title, fontFeedBtn, C.textStrong, tx, ry, tw, rowH, FLAGS_LEFT_ELLIPSIS);
@@ -1960,7 +2083,7 @@ function addManyToQueue(list) {
     window.Repaint();
 }
 
-let bulkSaveList = [];    // releases waiting to be saved by "Save ... to local library" on several releases
+let bulkSaveList = [];    // releases waiting to be saved by "Save ... offline" on several releases
 let bulkSaveActive = false;
 
 /**
@@ -1976,7 +2099,7 @@ function saveManyToLibrary(list) {
         bulkSaveList.push(rel);
         n++;
     }
-    showStatusNotice(n === 0 ? "Already in the local library" : "Saving " + n + " release" + (n === 1 ? "" : "s") + " to the local library...");
+    showStatusNotice(n === 0 ? "Already saved offline" : "Saving " + n + " release" + (n === 1 ? "" : "s") + " offline...");
     if (n > 0 && !bulkSaveActive) pumpBulkSave();
 }
 
@@ -1990,6 +2113,7 @@ function pumpBulkSave() {
         return;
     }
     bulkSaveActive = true;
+    rel.error = ""; // a page that could not be read earlier is tried again
     whenLoaded(rel, function () {
         if (rel.info && !isSaved(rel)) saveToLibrary(rel);
         else if (!rel.info) showStatusNotice("Couldn't save \"" + rel.title + "\": " + (rel.error || "no tracklist"));
@@ -2520,8 +2644,200 @@ function changeSaveDirectory(path) {
     return true;
 }
 
+// ===================== Favorites =====================
+// Artist and label pages the user marked with the heart button of the footer. The Favorites tab shows them in the
+// same grid as the releases, so a favorite has the fields a tile needs: title = name of the page, artist = its
+// address, artUrl = its profile picture. The list is replaced (never changed in place), which rebuilds the view.
+
+/**
+ * The favorite with this page address, or null.
+ * @param {string} url
+ * @returns {Object|null}
+ */
+function favFind(url) {
+    const key = String(url || "").toLowerCase();
+    for (let i = 0; i < state.favorites.length; i++) {
+        if (state.favorites[i].url.toLowerCase() === key) return state.favorites[i];
+    }
+    return null;
+}
+
+/**
+ * @param {string} url - page address, e.g. https://artist.bandcamp.com
+ * @param {string} title - artist / label name ("" = the address is shown)
+ * @param {string} photo - profile picture URL, "" if unknown
+ * @returns {Object}
+ */
+function makeFavorite(url, title, photo) {
+    const host = url.replace(/^https?:\/\//i, "");
+    return { url: url, title: title || host, artist: host, artUrl: photo || "" };
+}
+
+function saveFavorites() {
+    try {
+        utils.WriteTextFile(FAVORITES_FILE, JSON.stringify(state.favorites.map(function (f) {
+            return { url: f.url, title: f.title, photo: f.artUrl };
+        }), null, 2));
+    } catch (e) {
+        console.log("Bandcamp panel favorites save error:", e);
+    }
+}
+
+function loadFavorites() {
+    try {
+        const raw = utils.ReadTextFile(FAVORITES_FILE);
+        if (!raw) return;
+        const arr = JSON.parse(raw.replace(/^\uFEFF/, ""));
+        if (!Array.isArray(arr)) return;
+        const list = [];
+        for (let i = 0; i < arr.length; i++) {
+            const f = arr[i];
+            if (!f || typeof f.url !== "string" || !f.url) continue;
+            list.push(makeFavorite(f.url, cleanMetaString(f.title), typeof f.photo === "string" ? f.photo : ""));
+        }
+        state.favorites = list;
+    } catch (e) {
+        console.log("Bandcamp panel favorites load error:", e);
+    }
+}
+
+/**
+ * Heart button and right-click menu: adds the loaded page to the favorites, or removes it.
+ */
+function toggleFavorite() {
+    if (!state.baseUrl) return;
+    const cur = favFind(state.baseUrl);
+    if (cur) {
+        removeFavorites([cur]);
+        return;
+    }
+    const fav = makeFavorite(state.baseUrl, state.pageTitle, state.bandPhoto);
+    state.favorites = state.favorites.concat([fav]);
+    saveFavorites();
+    if (!fav.artUrl) fetchFavoritePhoto(fav);
+    showStatusNotice("Added to favorites: " + fav.title);
+}
+
+/**
+ * Removes pages from the favorites.
+ * @param {Object[]} list
+ */
+function removeFavorites(list) {
+    state.favorites = state.favorites.filter(function (f) { return list.indexOf(f) < 0; });
+    state.gridSelList = state.gridSelList.filter(function (f) { return list.indexOf(f) < 0; });
+    state.hoveredTarget = null;
+    saveFavorites();
+    showStatusNotice("Removed from favorites: " + (list.length === 1 ? list[0].title : list.length + " pages"));
+}
+
+/**
+ * A page was loaded: if it is a favorite, its name and profile picture are brought up to date.
+ * @param {string} url
+ * @param {string} title
+ * @param {string} photo
+ */
+function refreshFavorite(url, title, photo) {
+    const fav = favFind(url);
+    if (!fav) return;
+    if ((title && title !== fav.title) || (photo && photo !== fav.artUrl)) {
+        if (title) fav.title = title;
+        if (photo) fav.artUrl = photo;
+        state.favorites = state.favorites.slice();
+        saveFavorites();
+    }
+    if (!fav.artUrl) fetchFavoritePhoto(fav);
+}
+
+/**
+ * Looks for the profile picture of a favorite on the root page of its site: the page that was loaded did not show
+ * it, or was loaded by a version of the panel that did not remember it.
+ * @param {Object} fav
+ */
+function fetchFavoritePhoto(fav) {
+    httpGet(fav.url, function (ok, text) {
+        const photo = ok ? parseBandPhoto(text, fav.url) : "";
+        if (!photo) return;
+        if (fav.url === state.baseUrl) {
+            state.bandPhoto = photo;
+            saveReleaseCache();
+        }
+        fav.artUrl = photo;
+        if (state.favorites.indexOf(fav) >= 0) saveFavorites();
+        window.Repaint();
+    });
+}
+
+/**
+ * Loads the page of a favorite (as if its address was typed in the URL box) and shows its releases.
+ * @param {Object} fav
+ */
+function openFavorite(fav) {
+    if (state.loadingPage) return;
+    if (state.filterText) setFilterText(""); // it was for finding the page, not for its releases
+    urlSetText(fav.url, fav.url.length);
+    loadBandcamp();
+}
+
+let favoritesViewCache = { src: null, sig: "", view: null };
+
+/**
+ * The favorites as their tab shows them: one plain grid sorted by name (letter sections would hold a page or two
+ * each and mostly be empty space).
+ * @returns {{list: Object[], sections: boolean, sectionOf: function(Object): string, labelOf: function(string): string, entries: string[]}}
+ */
+function getFavoritesView() {
+    const all = state.favorites;
+    const f = filterWords();
+    const sig = f.join(" ");
+    if (favoritesViewCache.src === all && favoritesViewCache.sig === sig) return favoritesViewCache.view;
+    const src = f.length ? all.filter(function (r) { // by name or address, without the ".bandcamp.com" they share
+        return releaseMatches({ title: r.title, artist: r.artist.replace(/\.bandcamp\.com$/i, "") }, f);
+    }) : all;
+    const view = buildSortedView(src, "name", false);
+    favoritesViewCache = { src: all, sig: sig, view: view };
+    return view;
+}
+
+/**
+ * Context menu of a favorite (or of the selected favorites, when it is one of them).
+ * @param {number} x
+ * @param {number} y
+ * @param {Object} fav
+ * @returns {boolean}
+ */
+function favoriteTileMenu(x, y, fav) {
+    if (!isGridSelected(fav)) {
+        state.gridSelList = [fav];
+        state.gridAnchor = fav;
+        window.Repaint();
+    }
+    const sel = state.gridSelList.slice();
+    const items = sel.length > 1 ? [{ id: 3, text: "Remove " + sel.length + " pages from favorites" }] : [
+        { id: 1, text: "Show releases", disabled: state.loadingPage },
+        { id: 2, text: "Open Bandcamp page in browser" },
+        { separator: true },
+        { id: 3, text: "Remove from favorites" }
+    ];
+    const id = showContextMenu(x, y, items);
+    if (id === 1) {
+        openFavorite(fav);
+    } else if (id === 2) {
+        try {
+            utils.Run(fav.url);
+        } catch (e) {
+            console.log("Failed to open Bandcamp URL:", e);
+            showStatusNotice("Couldn't open Bandcamp");
+        }
+    } else if (id === 3) {
+        removeFavorites(sel);
+    } else if (id === -1) {
+        showStatusNotice("No popup menu available here");
+    }
+    return true;
+}
+
 // ===================== Local library =====================
-// A release is in the library when it was saved with its "Save to local library" button: all its tracks are
+// A release is in the library when it was saved with its "Save offline" button: all its tracks are
 // files in MUSIC_DIR (see keptPathFor), tagged, with a cover.jpg. The library (release list + tracklists) is
 // stored in library.json, so it is available, offline too, after a restart.
 
@@ -2672,7 +2988,7 @@ function distinctArtists(list) {
 
 /**
  * The sort orders a grid offers: release name always; artist name when the releases have different artists;
- * date when their release dates are known (the Local Library: when any is known; All Releases: when all are,
+ * date when their release dates are known (the Local Library: when any is known; artist / label tab: when all are,
  * because Bandcamp's grid gives no dates and loading every release page would be far too many requests).
  * @param {string} tab - "all" or "lib"
  * @returns {{id: string, label: string}[]}
@@ -2689,7 +3005,7 @@ function availableSorts(tab) {
 
 /**
  * The sort order in use for a grid: the user's choice when it is available, otherwise the default (the Local
- * Library by artist; All Releases by artist on a big label page, by release name otherwise).
+ * Library by artist; artist / label tab by artist on a big label page, by release name otherwise).
  * @param {string} tab - "all" or "lib"
  * @returns {string} "name" | "artist" | "date"
  */
@@ -2792,7 +3108,7 @@ let catalogueCache = { src: null, sig: "", view: null };
 let libraryViewCache = { src: null, sig: "", view: null };
 
 /**
- * The catalogue of the loaded page as the All Releases tab shows it: sorted as chosen in the sort menu; with
+ * The catalogue of the loaded page as the artist / label tab shows it: sorted as chosen in the sort menu; with
  * more than state.indexThreshold releases grouped in sections with an index, otherwise one plain grid.
  * The result is cached until the releases or the settings change.
  * @returns {{list: Object[], sections: boolean, sectionOf: function(Object): string, labelOf: function(string): string, entries: string[]}}
@@ -2852,6 +3168,7 @@ function setFilterText(text) {
     state.filterText = text.substring(0, 80);
     state.gridScroll = 0;
     state.libScroll = 0;
+    state.favScroll = 0;
     state.hoveredTarget = null;
     window.Repaint();
 }
@@ -2912,7 +3229,7 @@ function drawFilterBox(gr, x, y, w, h) {
     let shown = text; // the end of a long text, so the caret stays visible
     while (shown.length > 1 && measureTextWidth(gr, shown, fontFeedBtn) > innerW - 2) shown = shown.substring(1);
     if (!text) {
-        if (!focused) gr.GdiDrawText("Filter releases", fontFeedBtn, C.textMuted, x + 6, y, innerW, h, FLAGS_LEFT_ELLIPSIS);
+        if (!focused) gr.GdiDrawText(state.tab === "fav" ? "Filter favorites" : "Filter releases", fontFeedBtn, C.textMuted, x + 6, y, innerW, h, FLAGS_LEFT_ELLIPSIS);
     } else {
         gr.GdiDrawText(shown, fontFeedBtn, C.textStrong, x + 6, y, innerW, h, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         gr.GdiDrawText("\u00D7", fontFeedBtn, C.textDim, filterClearRect.x, y, clearW, h, FLAGS_BTN);
@@ -2940,12 +3257,21 @@ function getLibraryView() {
 }
 
 /**
- * The releases of the grid of the current tab, in the order shown (sorted, filtered).
+ * Does the current tab show a grid (every tab but the playlist)?
+ * @returns {boolean}
+ */
+function isGridTab() {
+    return state.tab === "all" || state.tab === "lib" || state.tab === "fav";
+}
+
+/**
+ * The releases (or favorite pages) of the grid of the current tab, in the order shown (sorted, filtered).
  * @returns {Object[]}
  */
 function currentGridList() {
     if (state.tab === "lib") return getLibraryView().list;
     if (state.tab === "all") return getCatalogue().list;
+    if (state.tab === "fav") return getFavoritesView().list;
     return [];
 }
 
@@ -3012,7 +3338,7 @@ function modifierKeys(mask) {
 }
 
 /**
- * Sets the number of releases above which All Releases shows the alphabetical index (0 = always).
+ * Sets the number of releases above which artist / label tab shows the alphabetical index (0 = always).
  * @param {*} value
  * @returns {boolean} true when the value was valid
  */
@@ -3118,12 +3444,12 @@ function loadLibrary() {
 }
 
 /**
- * Text of the "Save to local library" button of a release.
+ * Text of the "Save offline" button of a release.
  * @param {Object} rel
  * @returns {{text: string, state: string}} state: "save" | "saving" | "saved" | "retry" (tracks failed to download)
  */
 function saveButtonState(rel) {
-    if (!isSaved(rel)) return { text: "Save to local library", state: "save" };
+    if (!isSaved(rel)) return { text: "Save offline", state: "save" };
     const lib = libFind(rel.url);
     const s = lib.save;
     if (s && !s.finished) return { text: s.total > 0 ? "Saving " + (s.done + s.failed) + "/" + s.total : "Saving...", state: "saving" };
@@ -3132,7 +3458,7 @@ function saveButtonState(rel) {
 }
 
 /**
- * Saves a release to the local library: it appears in the Local Library tab at once and all its tracks are
+ * Saves a release to the local library: it appears in the Saved releases tab at once and all its tracks are
  * downloaded in the background (fresh stream URLs are fetched first, since the ones from page load expire),
  * tagged, and a cover.jpg is added.
  * @param {Object} rel
@@ -3140,11 +3466,16 @@ function saveButtonState(rel) {
 function saveToLibrary(rel) {
     if (!rel) return;
     if (isSaved(rel)) {
-        showStatusNotice("Already in the local library: " + rel.title);
+        showStatusNotice("Already saved offline: " + rel.title);
         return;
     }
-    if (!rel.info) {
-        showStatusNotice(rel.loading ? "Tracklist is still loading" : "No tracklist to save");
+    if (!rel.info) { // its page was not read yet (a release of the grid that was never opened): read it first
+        rel.error = "";
+        showStatusNotice("Loading the tracklist of " + rel.title + "...");
+        whenLoaded(rel, function () {
+            if (rel.info) saveToLibrary(rel);
+            else showStatusNotice("Couldn't save \"" + rel.title + "\": " + (rel.error || "no tracklist"));
+        });
         return;
     }
     rel.save = { done: 0, failed: 0, total: 0, finished: false };
@@ -3152,7 +3483,7 @@ function saveToLibrary(rel) {
     state.library.push(rel);
     sortLibrary();
     saveLibrary();
-    showStatusNotice("Saved to local library: " + rel.title);
+    showStatusNotice("Saved offline: " + rel.title);
     window.Repaint();
 
     // fresh stream URLs (unless the page was read a moment ago), then download
@@ -3301,7 +3632,7 @@ function removeFromLibrary(rel) {
     }
     saveLibrary();
     sweepPurgeList();
-    showStatusNotice("Removed from local library: " + rel.title);
+    showStatusNotice("Removed from saved releases: " + rel.title);
     window.Repaint();
 }
 
@@ -4580,6 +4911,7 @@ function updateColours() {
         // "good" green for status text drawn on the panel background
         good: dark ? 0xFF81C784 : 0xFF2E7D32
     };
+    iconCache = {};
     logoCache = {}; // the placeholder logo takes its colour from the palette
 
     if (DEBUG_LOG) {
@@ -4605,10 +4937,11 @@ function on_colours_changed() {
 
 
 /**
- * The releases shown by the grid of the current tab: the catalogue (All Releases) or the local library.
+ * The releases shown by the grid of the current tab: the catalogue (artist / label tab), the local library or the favorites.
  * @returns {Object[]}
  */
 function getTileList() {
+    if (state.tab === "fav") return state.favorites;
     return state.tab === "lib" ? state.library : state.releases;
 }
 
@@ -4617,6 +4950,7 @@ function getTileList() {
  * @returns {number}
  */
 function getGridScroll() {
+    if (state.tab === "fav") return state.favScroll;
     return state.tab === "lib" ? state.libScroll : state.gridScroll;
 }
 
@@ -4625,7 +4959,8 @@ function getGridScroll() {
  * @param {number} v
  */
 function setGridScroll(v) {
-    if (state.tab === "lib") state.libScroll = v;
+    if (state.tab === "fav") state.favScroll = v;
+    else if (state.tab === "lib") state.libScroll = v;
     else state.gridScroll = v;
 }
 
@@ -4838,7 +5173,7 @@ function resumePlayback() {
  */
 function on_mouse_wheel(step) {
     hideTip();
-    if (state.tab === "all" || state.tab === "lib") {
+    if (isGridTab()) {
         if (!gridInfo) return;
         const maxG = Math.max(0, gridInfo.maxScroll);
         const prevG = getGridScroll();
@@ -4927,8 +5262,8 @@ function on_mouse_leave() {
 /**
  * Handles left clicks: the end of a drag, tabs, the header buttons (Bandcamp page, Discogs), Settings, the
  * library folder button, Bandcamp link, GO, a release of the grid (shows it in
- * the header), a release of the playlist (expands / collapses its tracklist), its "Save to local library" button and the
- * clickable header fields (copy). Tracks of the playlist are played with a double click (on_mouse_lbtn_dblclk).
+ * the header), the "Save offline" button and the
+ * clickable header fields (copy). The rows of the playlist react to a double click (on_mouse_lbtn_dblclk).
  * @param {number} x
  * @param {number} y
  */
@@ -4936,6 +5271,7 @@ function on_mouse_lbtn_up(x, y, mask) {
     if (histRect.visible && urlHistoryShown() && pointInRect(x, y, histRect)) {
         const h = findHitTarget(x, y);
         if (h && h.type === "history") pickUrlHistory(h.index);
+        else if (h && h.type === "historydel") removeUrlHistory(h.index);
         return;
     }
     if (state.urlDragging) { // end of a drag selection started in the URL box
@@ -4960,11 +5296,6 @@ function on_mouse_lbtn_up(x, y, mask) {
 
     if (sortBtnRect.visible && pointInRect(x, y, sortBtnRect)) {
         openSortMenu(sortBtnRect.x, sortBtnRect.y + sortBtnRect.h);
-        return;
-    }
-
-    if (emptyBtnRect.visible && pointInRect(x, y, emptyBtnRect)) {
-        if (state.queue.length > 0) clearQueue();
         return;
     }
 
@@ -5028,6 +5359,11 @@ function on_mouse_lbtn_up(x, y, mask) {
         return;
     }
 
+    if (favBtnRect.visible && pointInRect(x, y, favBtnRect)) {
+        toggleFavorite();
+        return;
+    }
+
     if (goBtnRect.visible && pointInRect(x, y, goBtnRect)) {
         loadBandcamp();
         return;
@@ -5035,7 +5371,7 @@ function on_mouse_lbtn_up(x, y, mask) {
 
     const hit = findHitTarget(x, y);
     // a click in a grid beside the releases (empty space, header image, section bars) clears the highlight
-    if (state.gridSelList.length > 0 && (state.tab === "all" || state.tab === "lib") && pointInRect(x, y, listRect) &&
+    if (state.gridSelList.length > 0 && isGridTab() && pointInRect(x, y, listRect) &&
         (!hit || (hit.type !== "tile" && hit.type !== "tileremove" && hit.type !== "index"))) {
         clearGridSelection();
         window.Repaint();
@@ -5044,6 +5380,15 @@ function on_mouse_lbtn_up(x, y, mask) {
 
     if (hit.type === "tile") {
         const mk = modifierKeys(mask);
+        if (state.tab === "fav") { // a favorite: a click shows its releases, Ctrl / Shift + click selects
+            if (mk.shift || mk.ctrl) {
+                gridClickSelect(hit.rel, mk.shift, mk.ctrl);
+                window.Repaint();
+            } else {
+                openFavorite(hit.rel);
+            }
+            return;
+        }
         gridClickSelect(hit.rel, mk.shift, mk.ctrl);
         selectRelease(hit.rel);
     } else if (hit.type === "retrytrack") {
@@ -5055,27 +5400,18 @@ function on_mouse_lbtn_up(x, y, mask) {
     } else if (hit.type === "index") {
         jumpToSection(hit.section);
     } else if (hit.type === "tileremove") {
-        removeFromLibrary(hit.rel);
+        if (state.tab === "fav") removeFavorites([hit.rel]);
+        else removeFromLibrary(hit.rel);
     } else if (hit.type === "save") {
         if (saveButtonState(hit.rel).state === "retry") retrySave(libFind(hit.rel.url));
         else saveToLibrary(hit.rel);
-    } else if (hit.type === "head") {
-        let modKeys = mask !== undefined && (mask & 12) !== 0;
-        try {
-            if (!modKeys) modKeys = utils.IsKeyPressed(0x10) || utils.IsKeyPressed(0x11);
-        } catch (e) {}
-        if (modKeys) return; // Shift / Ctrl + click only changes the selection
-        hit.entry.expanded = !hit.entry.expanded;
-        if (hit.entry.expanded) selectRelease(hit.entry.rel); // the header shows the release that was opened
-        clampScrollOffset();
-        window.Repaint();
     } else if (hit.value) {
         showCopiedNotice(hit.label, hit.value);
     }
 }
 
 /**
- * Draws the Playlist tab: one row per release (artwork, name - artist, "Save to local library" button, total duration; click
+ * Draws the Playlist tab: one row per release (artwork, name - artist, "Save offline" button, total duration; click
  * to expand or collapse) and below an expanded release its tracks (double click to play). The selected row is
  * highlighted, the row being dragged is marked and a line shows where it would be dropped. Also records the rows
  * drawn (playlistLayout) for drag and drop.
@@ -5090,10 +5426,8 @@ function on_mouse_lbtn_up(x, y, mask) {
 function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) {
     playlistLayout = { items: [], endY: listY, atEnd: false, contentW: listW };
     if (rows.length === 0) {
-        gr.GdiDrawText(
-            "The playlist is empty. In ALL RELEASES, middle-click a release or right-click it and choose \"Send to Bandcamp playlist\".",
-            fontHistSub, C.textMuted, pad, listY + 4, listW, 20, FLAGS_LEFT_ELLIPSIS
-        );
+        drawEmptyMessage(gr, "The playlist is empty. On an artist or label page, middle-click a release or right-click it and choose \"Send to Bandcamp playlist\".",
+            pad, listY, listW, listRect.h);
         return;
     }
     if (maxVisibleRows <= 0) return;
@@ -5129,10 +5463,10 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
             const isOpen = !!q.expanded;
             const isPlayingRel = !!(state.playing && state.playing.rel.url === rel.url);
 
-            // "Save to local library" button (its hit target comes first, so it wins over the row)
+            // "Save offline" button (its hit target comes first, so it wins over the row)
             const durW = 64;
             const sb = saveButtonState(rel);
-            const saveLabel = sb.state === "save" ? (contentW >= 560 ? "Save to local library" : "Save") : sb.text;
+            const saveLabel = sb.state === "save" ? (contentW >= 400 ? "Save offline" : "Save") : sb.text;
             const saveW = measureTextWidth(gr, saveLabel, fontDiscogsBtn) + 18;
             const saveRect = { x: rightEdge - durW - 8 - saveW, y: ry + Math.floor((TRACK_ROW_H - 20) / 2), w: saveW, h: 20 };
             const saveKey = "save:" + row.ei;
@@ -5161,7 +5495,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
             const durText = rel.info ? formatDuration(entryDuration(q)) : (rel.error ? "unavailable" : "...");
             gr.GdiDrawText(durText, fontHistSub, C.textFaint, rightEdge - durW, ry, durW, TRACK_ROW_H, FLAGS_RIGHT);
 
-            // the button: "Save to local library" -> "Saving 3/9" -> "Saved"
+            // the button: "Save offline" -> "Saving 3/9" -> "Saved"
             const isRetry = sb.state === "retry";
             const btnFill = isRetry ? (isSaveHov ? 0xFF4A2A2A : 0xFF3A2222) :
                 (sb.state === "save" ? (isSaveHov ? 0xFF2E4A38 : C.ctrlBg2) : (sb.state === "saving" ? 0xFF1F3A2A : 0xFF1E2A22));
@@ -5334,7 +5668,7 @@ function drawFrame(gr, x, y, w, h, t, col, closed) {
  * @param {number} coverS - side of the square cover
  * @param {number} textH - height of the text below the cover
  * @param {number} thumbSize
- * @param {boolean} isLib - tile of the Local Library
+ * @param {boolean} isLib - tile of the Local Library or of the Favorites (with a remove button)
  * @param {boolean} showArtist - second text line with the artist
  * @param {Object} queued - url -> true for releases that are in the playlist
  * @param {string|null} hoveredKey
@@ -5389,7 +5723,7 @@ function drawReleaseTile(gr, rel, e, cx, cy, cellW, coverS, textH, thumbSize, is
         } else if (sbs.state === "retry") { // some tracks failed to download
             gr.FillSolidRect(coverX, cy + coverS - 16, coverS, 16, 0xFF3A2222);
             gr.GdiDrawText(sbs.text, fontNotice, 0xFFE57373, coverX, cy + coverS - 16, coverS, 16, FLAGS_BTN);
-        } else if (!isLib) { // All Releases: this release is in the local library (it plays from its files)
+        } else if (!isLib) { // artist / label tab: this release is in the local library (it plays from its files)
             gr.FillSolidRect(coverX + coverS - 18, cy + coverS - 18, 18, 18, 0xFF37474F);
             gr.GdiDrawText("\u2193", fontNotice, 0xFFFFFFFF, coverX + coverS - 18, cy + coverS - 18, 18, 18, FLAGS_BTN);
         }
@@ -5422,8 +5756,8 @@ function queuedUrls() {
 }
 
 /**
- * Draws the grid of the current tab: All Releases (the catalogue of the page, with its header image above the
- * releases) or Local Library. Both are sorted, grouped in sections with an accent-coloured header bar, and
+ * Draws the grid of the current tab: artist / label tab (the catalogue of the page, with its header image above the
+ * releases), Local Library or Favorites. They are sorted, grouped in sections with an accent-coloured header bar, and
  * have an index on the right. Clicks are handled by on_mouse_lbtn_up / on_mouse_mbtn_up / on_mouse_rbtn_up
  * (hit types "tile", "tileremove" and "index").
  * @param {GdiGraphics} gr
@@ -5439,14 +5773,28 @@ function drawReleaseGrid(gr, pad, listY, listW, availH, hoveredKey) {
         drawSectionedGrid(gr, pad, listY, listW, availH, hoveredKey, {
             list: lv.list,
             isLib: true,
-            toolbar: true,
             sections: lv.sections,
             sectionOf: lv.sectionOf,
             labelOf: lv.labelOf,
             entries: lv.entries,
             banner: null,
             emptyMsg: state.filterText && state.library.length > 0 ? "No saved release matches \"" + state.filterText + "\"" :
-                "No saved releases yet. In PLAYLIST, click \"Save to local library\" on a release."
+                "No saved releases yet. In the Playlist tab, click \"Save offline\" on a release."
+        });
+        return;
+    }
+    if (state.tab === "fav") {
+        const fv = getFavoritesView();
+        drawSectionedGrid(gr, pad, listY, listW, availH, hoveredKey, {
+            list: fv.list,
+            isLib: true, // same tiles as the library: a second text line and a remove button
+            sections: fv.sections,
+            sectionOf: fv.sectionOf,
+            labelOf: fv.labelOf,
+            entries: fv.entries,
+            banner: null,
+            emptyMsg: state.filterText && state.favorites.length > 0 ? "No favorite matches \"" + state.filterText + "\"" :
+                "No favorite pages yet. Load an artist or label page in the next tab, then click the heart below it."
         });
         return;
     }
@@ -5454,7 +5802,6 @@ function drawReleaseGrid(gr, pad, listY, listW, availH, hoveredKey) {
     drawSectionedGrid(gr, pad, listY, listW, availH, hoveredKey, {
         list: cat.list,
         isLib: false,
-        toolbar: false,
         sections: cat.sections,
         sectionOf: cat.sectionOf,
         labelOf: cat.labelOf,
@@ -5467,7 +5814,7 @@ function drawReleaseGrid(gr, pad, listY, listW, availH, hoveredKey) {
 }
 
 /**
- * The grid shared by the two tabs. Rows: the header image of the Bandcamp page (All Releases, when it has one,
+ * The grid shared by the artist / label tab, Local Library and Favorites tabs. Rows: the header image of the Bandcamp page (artist / label tab, when it has one,
  * scaled to the width of the grid with its aspect ratio kept), then for each section a header bar with its letter
  * or year and the rows of tiles. The view scrolls row by row; the row at the bottom is drawn as far as it is
  * visible. On the right, an index of the sections (letters, or years); a click jumps to the section, entries without
@@ -5479,7 +5826,7 @@ function drawReleaseGrid(gr, pad, listY, listW, availH, hoveredKey) {
  * @param {number} listW
  * @param {number} availH
  * @param {string|null} hoveredKey
- * @param {{list: Object[], isLib: boolean, toolbar: boolean, sections: boolean, sectionOf: function(Object): string,
+ * @param {{list: Object[], isLib: boolean, sections: boolean, sectionOf: function(Object): string,
  *          labelOf: function(string): string, entries: string[], banner: (GdiBitmap|null), emptyMsg: string}} cfg
  */
 function drawSectionedGrid(gr, pad, listY, listW, availH, hoveredKey, cfg) {
@@ -5487,38 +5834,10 @@ function drawSectionedGrid(gr, pad, listY, listW, availH, hoveredKey, cfg) {
     const n = list.length;
     sectionLayout = { heads: {}, maxScroll: 0 };
     if (n === 0) {
-        gr.GdiDrawText(cfg.emptyMsg, fontHistSub, C.textMuted, pad, listY + 4, listW, 20, FLAGS_LEFT_ELLIPSIS);
+        drawEmptyMessage(gr, cfg.emptyMsg, pad, listY, listW, availH);
         return;
     }
 
-    if (cfg.toolbar) { // a row above the first release: open the library folder in Windows Explorer
-        const barH = 26;
-        const label = "Open library folder";
-        const bw = measureTextWidth(gr, label, fontDiscogsBtn) + 22;
-        openFolderRect.x = pad;
-        openFolderRect.y = listY + 1;
-        openFolderRect.w = bw;
-        openFolderRect.h = 20;
-        openFolderRect.visible = true;
-        const folderKey = "action:open_library";
-        hitTargets.push({
-            rect: { x: openFolderRect.x, y: openFolderRect.y, w: openFolderRect.w, h: openFolderRect.h },
-            type: "action",
-            key: folderKey,
-            value: "",
-            label: "Library folder"
-        });
-        const isFolderHover = (hoveredKey === folderKey);
-        gr.FillSolidRect(openFolderRect.x, openFolderRect.y, bw, openFolderRect.h, isFolderHover ? C.linkHover : C.ctrlBg2);
-        gr.DrawRect(openFolderRect.x, openFolderRect.y, bw, openFolderRect.h, 1, isFolderHover ? C.accentDim : C.border2);
-        gr.GdiDrawText(label, fontDiscogsBtn, isFolderHover ? C.accent : C.textSoft, openFolderRect.x, openFolderRect.y, bw, openFolderRect.h, FLAGS_BTN);
-        const pathX = openFolderRect.x + bw + 8;
-        if (listW - (pathX - pad) > 60) {
-            gr.GdiDrawText(MUSIC_DIR, fontHistSub, C.textFaint, pathX, openFolderRect.y, listW - (pathX - pad), openFolderRect.h, FLAGS_LEFT_ELLIPSIS);
-        }
-        listY += barH;
-        availH -= barH;
-    }
     if (availH < 30) return;
 
     const showArtist = cfg.isLib || state.pageKind === "label" || state.multiArtist;
@@ -5672,6 +5991,260 @@ function jumpToSection(key) {
 }
 
 /**
+ * Draws one button (fill, border, centred text) and registers its hit target.
+ * @param {GdiGraphics} gr
+ * @param {Object} rect - the button's {x, y, w, h, visible}, updated here
+ * @param {number} x
+ * @param {number} y
+ * @param {number} w
+ * @param {number} h
+ * @param {string} label
+ * @param {string} key - key of its hit target
+ * @param {string|null} hoveredKey
+ */
+function drawToolButton(gr, rect, x, y, w, h, label, key, hoveredKey) {
+    rect.x = x;
+    rect.y = y;
+    rect.w = w;
+    rect.h = h;
+    rect.visible = true;
+    hitTargets.push({ rect: { x: x, y: y, w: w, h: h }, type: "action", key: key, value: "", label: label });
+    const isHov = (hoveredKey === key);
+    gr.FillSolidRect(x, y, w, h, isHov ? C.linkHover : C.ctrlBg2);
+    gr.DrawRect(x, y, w, h, 1, isHov ? C.accentDim : C.border2);
+    gr.GdiDrawText(label, fontDiscogsBtn, isHov ? C.accent : C.textSoft, x, y, w, h, FLAGS_BTN);
+}
+
+/**
+ * Name of the loaded artist / label page, "" when no page is loaded.
+ * @returns {string}
+ */
+function pageName() {
+    return state.baseUrl ? (state.pageTitle || state.baseUrl.replace(/^https?:\/\//i, "")) : "";
+}
+
+/**
+ * What the info icon of the tab bar explains, for the current tab.
+ * @returns {string[]}
+ */
+function helpLines() {
+    if (state.tab === "fav") {
+        return [
+            "Click a page to show its releases",
+            "Click \u00D7 to remove it from the favorites",
+            "Right-click a page for more options"
+        ];
+    }
+    if (state.tab === "lib") {
+        return [
+            "Middle-click or right-click a release to add it to the playlist",
+            "Ctrl / Shift + click to select several releases",
+            "Click \u00D7 to remove a release and delete its files"
+        ];
+    }
+    if (state.tab === "playlist") {
+        return [
+            "Double-click a release to show or hide its tracks",
+            "Double-click a track to play it",
+            "Drag a release or a track to reorder",
+            "Ctrl / Shift + click to select several rows",
+            "Press Delete to remove the selected rows",
+            "Right-click for more options, such as Empty playlist"
+        ];
+    }
+    return [
+        "Type an artist or label address below and press GO",
+        "Middle-click or right-click a release to add it to the playlist",
+        "Ctrl / Shift + click to select several releases",
+        "Click the heart to keep this page in your favorites"
+    ];
+}
+
+/**
+ * Draws the background of a tab: a rectangle with round top corners.
+ * @param {GdiGraphics} gr
+ * @param {number} x
+ * @param {number} y
+ * @param {number} w
+ * @param {number} h
+ * @param {number} col
+ */
+function drawTabShape(gr, x, y, w, h, col) {
+    const rad = TAB_RADIUS;
+    try {
+        gr.SetSmoothingMode(4); // anti-aliased corners
+        gr.FillRoundRect(x, y, w - 1, h - 1, rad, rad, col);
+    } catch (e) { // not available: the corners stay square
+        gr.FillSolidRect(x, y, w, rad, col);
+    }
+    try { gr.SetSmoothingMode(0); } catch (e) {}
+    gr.FillSolidRect(x, y + rad, w, h - rad, col); // square below the corners
+}
+
+/**
+ * Draws the tab bar: on the left the tabs (Favorite pages, the loaded artist / label, Saved releases, Playlist), on
+ * the right the filter box of the grids and the info icon, and a line that separates them from the panel below.
+ * In a narrow panel the tabs get smaller, then lose their counts, then the filter box gives them its place.
+ * @param {GdiGraphics} gr
+ * @param {number} x
+ * @param {number} y
+ * @param {number} w
+ * @param {string|null} hoveredKey
+ */
+function drawTabBar(gr, x, y, w, hoveredKey) {
+    const name = pageName();
+    const cutName = name.length > TAB_NAME_MAX;
+    const shownName = cutName ? name.substring(0, TAB_NAME_MAX).trim() + "\u2026" : name;
+    const tabs = [
+        { id: "fav", name: "Favorite pages", count: state.favorites.length || -1 }, // -1: no "(0)"
+        { id: "all", name: state.loadingPage ? "Loading\u2026" : (shownName || "Artist / label"), count: name && !state.loadingPage ? state.releases.length : -1 },
+        { id: "lib", name: "Saved releases", count: state.library.length || -1 },
+        { id: "playlist", name: "Playlist", count: state.queue.length || -1 }
+    ];
+    const gap = 4;
+    const iconS = 18;
+    const iconW = iconS + 10; // the info icon and the space before it
+    const filterW = 150;
+    const filterMin = 90;
+
+    // the biggest of these styles that fits, with the filter box if possible
+    const styles = [
+        { font: fontTabMedium, padX: 14, counts: true },
+        { font: fontTabMedium, padX: 8, counts: true },
+        { font: fontTabMedium, padX: 8, counts: false },
+        { font: fontTabSmall, padX: 6, counts: false }
+    ];
+    const measure = function (st) {
+        let total = gap * (tabs.length - 1);
+        for (let i = 0; i < tabs.length; i++) {
+            tabs[i].label = tabs[i].name + (st.counts && tabs[i].count >= 0 ? " (" + tabs[i].count + ")" : "");
+            tabs[i].w = Math.ceil(measureTextWidth(gr, tabs[i].label, st.font)) + 2 + st.padX * 2;
+            total += tabs[i].w;
+        }
+        return total;
+    };
+    let style = null;
+    let total = 0;
+    const rooms = [w - iconW - 8 - filterMin, w - iconW];
+    for (let k = 0; k < rooms.length && !style; k++) {
+        for (let i = 0; i < styles.length && !style; i++) {
+            total = measure(styles[i]);
+            if (total <= rooms[k]) style = styles[i];
+        }
+    }
+    if (!style) { // still too wide: the artist / label tab gets narrower, then all of them (ellipsis)
+        style = styles[styles.length - 1];
+        const less = Math.max(0, Math.min(total - (w - iconW), tabs[1].w - 70));
+        tabs[1].w -= less;
+        total -= less;
+        const f = Math.max(0, w - iconW - gap * (tabs.length - 1)) / (total - gap * (tabs.length - 1));
+        for (let i = 0; i < tabs.length; i++) tabs[i].w = Math.floor(tabs[i].w * f);
+    }
+
+    let tx = x;
+    for (let i = 0; i < tabs.length; i++) {
+        const t = tabs[i];
+        const rect = { x: tx, y: y, w: t.w, h: TAB_H, id: t.id };
+        const key = "tab:" + t.id;
+        const isActive = (state.tab === t.id);
+        const isHov = (hoveredKey === key);
+        tabRects.push(rect);
+        hitTargets.push({ rect: rect, type: "action", key: key, value: "", label: "Tab" });
+        drawTabShape(gr, tx, y, t.w, TAB_H, isActive ? C.accent : (isHov ? C.linkHover : C.ctrlBg2));
+        gr.GdiDrawText(t.label, style.font, isActive ? C.onAccent : (isHov ? C.accent : C.textSoft),
+            tx + style.padX, y, t.w - style.padX * 2, TAB_H, FLAGS_BTN | DT_END_ELLIPSIS);
+        if (t.id === "all" && cutName) addTip(rect, [name]);
+        tx += t.w + gap;
+    }
+    gr.FillSolidRect(x, y + TAB_H, w, 2, C.accent); // the panel starts here
+
+    // the info icon, always in the right corner, and on its left the filter box of the grids
+    const right = x + w - iconW;
+    const ir = { x: x + w - iconS, y: y + Math.floor((TAB_H - iconS) / 2), w: iconS, h: iconS };
+    hitTargets.push({ rect: ir, type: "help", key: "help", value: "", label: "Help" });
+    drawIcon(gr, "info", ir.x, ir.y, iconS, hoveredKey === "help" ? C.accent : C.textDim);
+    addTip(ir, helpLines(), true);
+
+    const hasFilter = isGridTab() && (state.filterText || getTileList().length > 0);
+    const fw = Math.min(filterW, right - tx - 4);
+    if (hasFilter && fw >= filterMin - 8) drawFilterBox(gr, right - fw, y + Math.floor((TAB_H - 22) / 2), fw, 22);
+}
+
+/**
+ * Draws the message of an empty panel in its centre, on several lines when it is wider than the panel.
+ * @param {GdiGraphics} gr
+ * @param {string} text
+ * @param {number} x
+ * @param {number} y
+ * @param {number} w
+ * @param {number} h
+ */
+function drawEmptyMessage(gr, text, x, y, w, h) {
+    const lineH = 24;
+    const maxW = Math.min(w - 20, 560);
+    const words = text.split(" ");
+    const lines = [];
+    let line = "";
+    for (let i = 0; i < words.length; i++) {
+        const longer = line ? line + " " + words[i] : words[i];
+        if (line && measureTextWidth(gr, longer, fontArtist) > maxW) {
+            lines.push(line);
+            line = words[i];
+        } else {
+            line = longer;
+        }
+    }
+    lines.push(line);
+    const top = y + Math.max(0, Math.floor((h - lines.length * lineH) / 2));
+    for (let i = 0; i < lines.length && (i + 1) * lineH <= h; i++) {
+        gr.GdiDrawText(lines[i], fontArtist, C.textDim, x, top + i * lineH, w, lineH, FLAGS_BTN | DT_END_ELLIPSIS);
+    }
+}
+
+/**
+ * Does the panel of the current tab have a row of buttons at its top? (see drawPanelToolbar)
+ * @returns {boolean}
+ */
+function panelHasToolbar() {
+    if (state.tab === "all") return state.releases.length > 0 && availableSorts("all").length >= 2;
+    return state.tab === "lib" && state.library.length > 0;
+}
+
+/**
+ * Draws the row of buttons at the top of a panel: the sort menu of the artist / label page and of the saved
+ * releases (right), "Open saved releases folder" with the path (saved releases).
+ * @param {GdiGraphics} gr
+ * @param {number} x
+ * @param {number} y
+ * @param {number} w
+ * @param {string|null} hoveredKey
+ */
+function drawPanelToolbar(gr, x, y, w, hoveredKey) {
+    const h = 20;
+    let left = x;
+    let right = x + w;
+
+    if (state.tab === "lib") {
+        const label = "Open saved releases folder";
+        const bw = measureTextWidth(gr, label, fontDiscogsBtn) + 22;
+        drawToolButton(gr, openFolderRect, x, y, bw, h, label, "action:open_library", hoveredKey);
+        left += bw + 8;
+    }
+
+    if (availableSorts(state.tab).length >= 2) {
+        const label = "Sort: " + SORT_LABELS[effectiveSort(state.tab)] + " \u25BC";
+        const sw = measureTextWidth(gr, label, fontDiscogsBtn) + 20;
+        if (right - sw >= left) {
+            drawToolButton(gr, sortBtnRect, right - sw, y, sw, h, label, "action:sort", hoveredKey);
+            right -= sw + 8;
+        }
+    }
+    const name = pageName();
+    const text = state.tab === "lib" ? MUSIC_DIR : (name.length > TAB_NAME_MAX ? name : ""); // the tab cuts a long name
+    if (text && right - left > 60) gr.GdiDrawText(text, fontHistSub, C.textFaint, left, y, right - left, h, FLAGS_LEFT_ELLIPSIS);
+}
+
+/**
  * Draws the whole panel: header (cover/logo, artist, track, release, notice, Discogs button),
  * the scrollable tracklist (or the grid of covers) with the grid and release dropdown buttons, the footer (Bandcamp link, URL box, GO) and the
  * open dropdown menu. Rebuilds the hitTargets list on every call.
@@ -5692,11 +6265,11 @@ function on_paint(gr) {
     bcBtnRect.visible = false;
     sortBtnRect.visible = false;
     openFolderRect.visible = false;
-    emptyBtnRect.visible = false;
     settingsBtnRect.visible = false;
     gridInfo = null;
     tabRects = [];
     linkBtnRect.visible = false;
+    favBtnRect.visible = false;
     goBtnRect.visible = false;
     gr.FillSolidRect(0, 0, ww, wh, C.bg);
 
@@ -5896,11 +6469,13 @@ function on_paint(gr) {
 
     // --- Scrollable Tracklist Below ---
     const tableTop = headerH + 4;
-    if (wh > tableTop + 28 && ww > pad * 2) {
+    if (wh > tableTop + TAB_H + 24 && ww > pad * 2) {
         gr.FillSolidRect(pad, tableTop, ww - pad * 2, 1, C.line);
 
         const secY = tableTop + 6;
-        const listY = secY + 22;
+        const panelY = secY + TAB_H + 2 + 8; // below the tabs, the line under them and a gap
+        const toolbarH = panelHasToolbar() ? TOOLBAR_H : 0;
+        const listY = panelY + toolbarH;
         const showFooter = wh > listY + FOOT_H + 10;
         const footerReserve = showFooter ? (FOOT_H + 6) : 0;
         const availH = Math.max(0, wh - listY - pad - footerReserve);
@@ -5917,117 +6492,8 @@ function on_paint(gr) {
 
         clampScrollOffset(maxVisibleRows);
 
-        const nRel = state.releases.length;
-        const hoveredKeyNow = hoveredKey;
-
-        // Tab bar: ALL RELEASES (the catalogue, as a grid) | PLAYLIST (the releases added by the user) |
-        // LOCAL LIBRARY (the releases saved to disk, as a grid)
-        const tabs = [
-            { id: "all", label: "ALL RELEASES (" + nRel + ")" },
-            { id: "playlist", label: "PLAYLIST (" + state.queue.length + ")" },
-            { id: "lib", label: "LOCAL LIBRARY (" + state.library.length + ")" }
-        ];
-        let tx = pad;
-        for (let i = 0; i < tabs.length; i++) {
-            const tw = measureTextWidth(gr, tabs[i].label, fontSecHeader) + 16;
-            const rect = { x: tx, y: secY - 2, w: tw, h: 22, id: tabs[i].id };
-            const tabKey = "tab:" + tabs[i].id;
-            const isActive = (state.tab === tabs[i].id);
-            const isTabHover = (hoveredKeyNow === tabKey);
-            tabRects.push(rect);
-            hitTargets.push({ rect: rect, type: "action", key: tabKey, value: "", label: "Tab" });
-            gr.GdiDrawText(
-                tabs[i].label,
-                fontSecHeader,
-                isActive ? C.text : (isTabHover ? C.accent : C.textDim),
-                tx, secY, tw, 18,
-                FLAGS_BTN
-            );
-            if (isActive) gr.FillSolidRect(tx, secY + 18, tw, 2, C.accent);
-            tx += tw + 4;
-        }
-
-        // the sort menu, at the far right of the tab bar (grid tabs, when there is a choice)
-        let rightLimit = ww - pad;
-        if ((state.tab === "all" && nRel > 0) || (state.tab === "lib" && state.library.length > 0)) {
-            const opts = availableSorts(state.tab);
-            if (opts.length >= 2) {
-                const cur = effectiveSort(state.tab);
-                const sortLabel = "Sort: " + SORT_LABELS[cur] + " \u25BC";
-                const sw = measureTextWidth(gr, sortLabel, fontFeedBtn) + 16;
-                if (ww - pad - sw - tx > 40) {
-                    sortBtnRect.x = ww - pad - sw;
-                    sortBtnRect.y = secY - 1;
-                    sortBtnRect.w = sw;
-                    sortBtnRect.h = 20;
-                    sortBtnRect.visible = true;
-                    const sortKey = "action:sort";
-                    hitTargets.push({
-                        rect: { x: sortBtnRect.x, y: sortBtnRect.y, w: sortBtnRect.w, h: sortBtnRect.h },
-                        type: "action",
-                        key: sortKey,
-                        value: "",
-                        label: "Sort"
-                    });
-                    const isSortHover = (hoveredKeyNow === sortKey);
-                    gr.FillSolidRect(sortBtnRect.x, sortBtnRect.y, sw, sortBtnRect.h, isSortHover ? C.linkHover : C.ctrlBg);
-                    gr.DrawRect(sortBtnRect.x, sortBtnRect.y, sw, sortBtnRect.h, 1, isSortHover ? C.accentDim : C.border);
-                    gr.GdiDrawText(sortLabel, fontFeedBtn, isSortHover ? C.accent : C.textSoft, sortBtnRect.x + 8, sortBtnRect.y, sw - 16, sortBtnRect.h, FLAGS_LEFT_ELLIPSIS);
-                    rightLimit = sortBtnRect.x - 10;
-                }
-            }
-        }
-
-        // the filter box of the grids, left of the sort menu
-        if ((state.tab === "all" && (nRel > 0 || state.filterText)) || (state.tab === "lib" && (state.library.length > 0 || state.filterText))) {
-            const fw = Math.min(190, rightLimit - tx - 10);
-            if (fw >= 90) {
-                drawFilterBox(gr, rightLimit - fw, secY - 1, fw, 20);
-                rightLimit = filterRect.x - 10;
-            }
-        }
-
-        // the "Empty playlist" button, at the far right of the tab bar (Playlist tab, when it has releases)
-        if (state.tab === "playlist" && state.queue.length > 0) {
-            const emptyLabel = "Empty playlist";
-            const ew = measureTextWidth(gr, emptyLabel, fontFeedBtn) + 16;
-            if (ww - pad - ew - tx > 40) {
-                emptyBtnRect.x = ww - pad - ew;
-                emptyBtnRect.y = secY - 1;
-                emptyBtnRect.w = ew;
-                emptyBtnRect.h = 20;
-                emptyBtnRect.visible = true;
-                const emptyKey = "action:empty_playlist";
-                hitTargets.push({
-                    rect: { x: emptyBtnRect.x, y: emptyBtnRect.y, w: emptyBtnRect.w, h: emptyBtnRect.h },
-                    type: "action",
-                    key: emptyKey,
-                    value: "",
-                    label: "Empty playlist"
-                });
-                const isEmptyHover = (hoveredKeyNow === emptyKey);
-                gr.FillSolidRect(emptyBtnRect.x, emptyBtnRect.y, ew, emptyBtnRect.h, isEmptyHover ? C.linkHover : C.ctrlBg);
-                gr.DrawRect(emptyBtnRect.x, emptyBtnRect.y, ew, emptyBtnRect.h, 1, isEmptyHover ? C.accentDim : C.border);
-                gr.GdiDrawText(emptyLabel, fontFeedBtn, isEmptyHover ? C.accent : C.textSoft, emptyBtnRect.x, emptyBtnRect.y, ew, emptyBtnRect.h, FLAGS_BTN);
-                rightLimit = emptyBtnRect.x - 10;
-            }
-        }
-
-        // a short hint / status on the right of the tab bar, before the sort menu / Empty playlist button
-        let rightText = "";
-        if (state.loadingPage) rightText = "LOADING RELEASES...";
-        else if (state.tab === "all" && nRel > 0) rightText = "middle-click or right-click a release to add it to the playlist";
-        else if (state.tab === "lib" && state.library.length > 0) rightText = "middle-click or right-click to add to the playlist \u00B7 \u00D7 removes from the library";
-        else if (state.tab === "playlist" && state.queue.length > 0) rightText = "double-click a track to play \u00B7 drag to reorder \u00B7 Delete to remove";
-        if (rightText && (rightLimit - tx) > 120) {
-            gr.GdiDrawText(
-                rightText,
-                fontHistSub,
-                C.textMuted,
-                tx, secY, rightLimit - tx, 18,
-                FLAGS_RIGHT | DT_END_ELLIPSIS
-            );
-        }
+        drawTabBar(gr, pad, secY, listW, hoveredKey);
+        if (toolbarH > 0) drawPanelToolbar(gr, pad, panelY, listW, hoveredKey);
 
         if (state.tab === "playlist") {
             drawTrackRows(gr, buildRows(), pad, listY, listW, maxVisibleRows, hoveredKey);
@@ -6035,14 +6501,15 @@ function on_paint(gr) {
             drawReleaseGrid(gr, pad, listY, listW, availH, hoveredKey);
         }
 
-        // --- Footer: Bandcamp link (bottom-left), URL box, GO button (bottom-right) ---
+        // --- Footer: Settings, Resume; on the artist / label tab also the Bandcamp link, the heart, the URL box and GO ---
         if (showFooter) {
             const fy = wh - pad - FOOT_H;
             let fx = pad;
 
             // Settings (bottom left corner): opens the popup to choose the save folder
             const setLabel = "Settings";
-            const setW = measureTextWidth(gr, setLabel, fontDiscogsBtn) + 18;
+            const cogS = 14;
+            const setW = 8 + cogS + 5 + measureTextWidth(gr, setLabel, fontDiscogsBtn) + 10;
             settingsBtnRect.x = fx;
             settingsBtnRect.y = fy;
             settingsBtnRect.w = setW;
@@ -6059,16 +6526,18 @@ function on_paint(gr) {
             const isSetHover = (hoveredKey === setKey);
             gr.FillSolidRect(settingsBtnRect.x, settingsBtnRect.y, settingsBtnRect.w, settingsBtnRect.h, isSetHover ? C.linkHover : C.ctrlBg2);
             gr.DrawRect(settingsBtnRect.x, settingsBtnRect.y, settingsBtnRect.w, settingsBtnRect.h, 1, isSetHover ? C.accentDim : C.border);
+            drawIcon(gr, "cog", fx + 8, fy + Math.floor((FOOT_H - cogS) / 2), cogS, isSetHover ? C.accent : C.textSoft);
             gr.GdiDrawText(
                 setLabel,
                 fontDiscogsBtn,
                 isSetHover ? C.accent : C.textSoft,
-                settingsBtnRect.x, settingsBtnRect.y, settingsBtnRect.w, settingsBtnRect.h,
-                FLAGS_BTN
+                fx + 8 + cogS + 5, fy, setW - 8 - cogS - 5, FOOT_H,
+                FLAGS_LEFT_ELLIPSIS
             );
             fx += setW + 8;
 
-            if (state.baseUrl) {
+            const isPageTab = state.tab === "all";
+            if (isPageTab && state.baseUrl) {
                 const linkLabel = "Bandcamp";
                 const linkW = measureTextWidth(gr, linkLabel, fontLinkBtn) + 18;
                 linkBtnRect.x = fx;
@@ -6097,6 +6566,27 @@ function on_paint(gr) {
                     FLAGS_BTN
                 );
                 fx += linkW + 8;
+
+                // the heart: is the loaded page a favorite? (only the heart in a narrow panel)
+                const isFav = !!favFind(state.baseUrl);
+                const favLabel = ww >= 640 ? (isFav ? "Favorite page" : "Add to favorites") : "";
+                const heartS = 18;
+                const favW = 8 + heartS + (favLabel ? 6 + measureTextWidth(gr, favLabel, fontDiscogsBtn) + 10 : 8);
+                favBtnRect.x = fx;
+                favBtnRect.y = fy;
+                favBtnRect.w = favW;
+                favBtnRect.visible = true;
+                const favKey = "action:favorite";
+                hitTargets.push({ rect: { x: fx, y: fy, w: favW, h: FOOT_H }, type: "action", key: favKey, value: "", label: "Favorite" });
+                const isFavHover = (hoveredKey === favKey);
+                gr.FillSolidRect(fx, fy, favW, FOOT_H, mixColour(C.bg, HEART_RED, isFavHover ? 0.28 : (isFav ? 0.18 : 0.06)));
+                gr.DrawRect(fx, fy, favW, FOOT_H, 1, mixColour(C.bg, HEART_RED, isFavHover || isFav ? 0.9 : 0.5));
+                drawIcon(gr, isFav ? "heartfull" : "heart", fx + 8, fy + Math.floor((FOOT_H - heartS) / 2), heartS, HEART_RED);
+                if (favLabel) {
+                    gr.GdiDrawText(favLabel, fontDiscogsBtn, C.textStrong, fx + 8 + heartS + 6, fy, favW - 8 - heartS - 6, FOOT_H, FLAGS_LEFT_ELLIPSIS);
+                }
+                addTip({ x: fx, y: fy, w: favW, h: FOOT_H }, [isFav ? "Remove from favorites" : "Add to favorites", pageName()]);
+                fx += favW + 8;
             }
 
             // Resume: where playback was when foobar2000 was closed or playback stopped
@@ -6104,7 +6594,7 @@ function on_paint(gr) {
             if (rs && !state.playing && !state.pending && !fb.IsPlaying) {
                 const rLabel = "\u25BA Resume " + formatDuration(rs.time);
                 const rw = measureTextWidth(gr, rLabel, fontDiscogsBtn) + 18;
-                if (ww - pad - goBtnRect.w - 6 - (fx + rw + 8) >= 120) {
+                if (isPageTab ? (ww - pad - goBtnRect.w - 6 - (fx + rw + 8) >= 120) : (fx + rw <= ww - pad)) {
                     resumeBtnRect.x = fx;
                     resumeBtnRect.y = fy;
                     resumeBtnRect.w = rw;
@@ -6124,10 +6614,10 @@ function on_paint(gr) {
             goBtnRect.x = ww - pad - goBtnRect.w;
             goBtnRect.y = fy;
             goBtnRect.h = FOOT_H;
-            goBtnRect.visible = (goBtnRect.x - 6 - fx) >= 90;
+            goBtnRect.visible = isPageTab && (goBtnRect.x - 6 - fx) >= 90;
 
             const boxRight = goBtnRect.visible ? (goBtnRect.x - 6) : (ww - pad);
-            drawUrlBox(gr, fx, fy, boxRight - fx, FOOT_H);
+            if (isPageTab) drawUrlBox(gr, fx, fy, boxRight - fx, FOOT_H);
 
             if (goBtnRect.visible) {
                 const goKey = "action:go";
@@ -6167,11 +6657,12 @@ function on_paint(gr) {
  * Registers a tooltip for a text cut by an ellipsis (during on_paint).
  * @param {{x: number, y: number, w: number, h: number}} rect
  * @param {string[]} lines - the whole text, one or two lines
+ * @param {boolean} [isHelp] - instructions: every line in the normal font, shown at once
  */
-function addTip(rect, lines) {
+function addTip(rect, lines, isHelp) {
     lines = lines.filter(function (l) { return !!l; });
     if (lines.length === 0) return;
-    tipTargets.push({ rect: { x: rect.x, y: rect.y, w: rect.w, h: rect.h }, lines: lines, key: lines.join("\n") + "@" + rect.x + "," + rect.y });
+    tipTargets.push({ rect: { x: rect.x, y: rect.y, w: rect.w, h: rect.h }, lines: lines, isHelp: !!isHelp, key: lines.join("\n") + "@" + rect.x + "," + rect.y });
 }
 
 /**
@@ -6197,9 +6688,9 @@ function updateTip(x, y) {
     if (!t) return;
     tipTimer = window.SetTimeout(function () {
         tipTimer = null;
-        state.tip = { lines: t.lines, x: x, y: y };
+        state.tip = { lines: t.lines, isHelp: t.isHelp, x: x, y: y };
         window.Repaint();
-    }, 600);
+    }, t.isHelp ? 100 : 600);
 }
 
 /**
@@ -6227,7 +6718,7 @@ function drawTip(gr) {
     const lineH = 18;
     let w = 0;
     for (let i = 0; i < t.lines.length; i++) {
-        w = Math.max(w, measureTextWidth(gr, t.lines[i], i === 0 ? fontFeedBtn : fontHistSub));
+        w = Math.max(w, measureTextWidth(gr, t.lines[i], i === 0 || t.isHelp ? fontFeedBtn : fontHistSub));
     }
     w = Math.min(w + 16, window.Width - 8);
     const h = t.lines.length * lineH + 6;
@@ -6238,7 +6729,7 @@ function drawTip(gr) {
     gr.FillSolidRect(x, y, w, h, C.ctrlBg2);
     gr.DrawRect(x, y, w, h, 1, C.border3);
     for (let i = 0; i < t.lines.length; i++) {
-        gr.GdiDrawText(t.lines[i], i === 0 ? fontFeedBtn : fontHistSub, i === 0 ? C.textStrong : C.textDim,
+        gr.GdiDrawText(t.lines[i], i === 0 || t.isHelp ? fontFeedBtn : fontHistSub, i === 0 || t.isHelp ? C.textStrong : C.textDim,
             x + 8, y + 3 + i * lineH, w - 16, lineH, FLAGS_LEFT_ELLIPSIS);
     }
 }
@@ -6311,7 +6802,7 @@ function on_key_down(vkey) {
     hideTip();
     if (state.urlFocused) return urlKeyDown(vkey);
     if (state.filterFocused) return true; // typing goes to the filter box (on_char), not to foobar2000 shortcuts
-    if ((state.tab === "all" || state.tab === "lib") && !state.drag) {
+    if (isGridTab() && !state.drag) {
         if (vkey === 65 && utils.IsKeyPressed(0x11)) { // Ctrl+A: select every release shown
             state.gridSelList = currentGridList().slice();
             window.Repaint();
@@ -6450,7 +6941,8 @@ function applyDrop(d) {
 }
 
 /**
- * Double click: in the URL box it selects a word, on a track of the playlist it starts playing it.
+ * Double click: in the URL box it selects a word, on a track of the playlist it starts playing it, on a release of the
+ * playlist it shows or hides its tracks.
  * @param {number} x
  * @param {number} y
  * @param {number} mask
@@ -6463,18 +6955,25 @@ function on_mouse_lbtn_dblclk(x, y, mask) {
     const hit = findHitTarget(x, y);
     if (hit && hit.type === "track") {
         playTrack(hit.entry.rel, hit.idx);
+    } else if (hit && hit.type === "head") { // a release of the playlist: show / hide its tracks
+        const mk = modifierKeys(mask);
+        if (mk.shift || mk.ctrl) return; // these only change the selection
+        hit.entry.expanded = !hit.entry.expanded;
+        if (hit.entry.expanded) selectRelease(hit.entry.rel); // the header shows the release that was opened
+        clampScrollOffset();
+        window.Repaint();
     }
 }
 
 /**
- * Middle click on a release of a grid (All Releases or Local Library) adds it to the end of the playlist.
+ * Middle click on a release of a grid (artist / label tab or Local Library) adds it to the end of the playlist.
  * @param {number} x
  * @param {number} y
  * @param {number} mask
  */
 function on_mouse_mbtn_up(x, y, mask) {
     const hit = findHitTarget(x, y);
-    if (hit && hit.type === "tile") {
+    if (hit && hit.type === "tile" && state.tab !== "fav") {
         addToQueue(hit.rel);
     }
 }
@@ -6543,7 +7042,7 @@ function openSortMenu(x, y) {
 
 /**
  * The Settings popup: the save folder (change, open, reset), how saved files are named (presets or a custom
- * template) and from how many releases the alphabetical index of All Releases is shown.
+ * template) and from how many releases the alphabetical index of artist / label tab is shown.
  * @param {number} x
  * @param {number} y
  */
@@ -6598,7 +7097,7 @@ function openSettingsMenu(x, y) {
         if (v !== null) setNaming(v);
     } else if (id === 20) {
         const v = promptText(
-            "Show the alphabetical index in ALL RELEASES when a page has more than this many releases\n" +
+            "Show the alphabetical index when an artist or label page has more than this many releases\n" +
             "(0 = always). With fewer releases they are simply sorted by title.",
             "Bandcamp - alphabetical index", String(state.indexThreshold));
         if (v !== null) setIndexThreshold(v);
@@ -6606,6 +7105,7 @@ function openSettingsMenu(x, y) {
         state.tileSize = TILE_SIZES[id - 40].px;
         state.gridScroll = 0;
         state.libScroll = 0;
+        state.favScroll = 0;
         saveConfig();
         window.Repaint();
     } else if (id >= 50 && id < 50 + HEADER_SIZES.length) {
@@ -6623,11 +7123,13 @@ function openSettingsMenu(x, y) {
 
 /**
  * Right click.
- * - Grids: on a release "Play release", "Send to Bandcamp playlist", "Save to local library" (All Releases) or
- *   "Remove from local library" (Local Library), "Retry failed tracks", "Add all N releases to playlist"; on
+ * - Grids: on a release "Play release", "Send to Bandcamp playlist", "Save offline" (artist / label tab) or
+ *   "Remove from saved releases" (Saved releases tab), "Retry failed tracks", "Add all N releases to playlist"; on
  *   several selected releases the same for all of them; beside the releases "Add all N releases to playlist".
+ * - Artist / label tab: "Add <address> to favorites" (or "Remove ... from favorites") at the end of the menu.
+ * - Favorites: "Show releases", "Open Bandcamp page in browser", "Remove from favorites" (all the selected ones).
  * - Playlist: on several selected rows "Remove N selected items"; on a release "Play release" / "Remove from
- *   playlist"; on a track "Remove track from playlist"; everywhere "Save all playlist releases to local library"
+ *   playlist"; on a track "Remove track from playlist"; everywhere "Save all playlist releases offline"
  *   and "Empty playlist".
  * Shift + right click shows foobar's own menu.
  * @param {number} x
@@ -6643,13 +7145,15 @@ function on_mouse_rbtn_up(x, y, mask) {
     if (urlRect.visible && pointInRect(x, y, urlRect)) return false;
     if (filterRect.visible && pointInRect(x, y, filterRect)) return false;
     const hit = findHitTarget(x, y);
-    if (state.tab === "all" || state.tab === "lib") {
-        if (hit && (hit.type === "tile" || hit.type === "tileremove")) return gridTileMenu(x, y, hit.rel);
-        if (pointInRect(x, y, listRect)) return gridSpaceMenu(x, y);
+    if (isGridTab()) {
+        if (hit && (hit.type === "tile" || hit.type === "tileremove")) {
+            return state.tab === "fav" ? favoriteTileMenu(x, y, hit.rel) : gridTileMenu(x, y, hit.rel);
+        }
+        if (state.tab !== "fav" && pointInRect(x, y, listRect)) return gridSpaceMenu(x, y);
         return false;
     }
     if (state.tab === "playlist") {
-        const inPlaylist = pointInRect(x, y, listRect) || (emptyBtnRect.visible && pointInRect(x, y, emptyBtnRect));
+        const inPlaylist = pointInRect(x, y, listRect);
         const isRow = hit && (hit.type === "head" || hit.type === "track");
         if (isRow) return playlistRowMenu(x, y, hit);
         if (inPlaylist) {
@@ -6668,7 +7172,7 @@ function on_mouse_rbtn_up(x, y, mask) {
 function playlistCommonItems() {
     const n = state.queue.length;
     return [
-        { id: 90, text: "Save all playlist releases to local library", disabled: n === 0 },
+        { id: 90, text: "Save all playlist releases offline", disabled: n === 0 },
         { id: 91, text: "Empty playlist", disabled: n === 0 }
     ];
 }
@@ -6716,6 +7220,14 @@ function playlistRowMenu(x, y, hit) {
 }
 
 /**
+ * The menu item that adds the loaded artist / label page to the favorites or removes it (id 80).
+ * @returns {Object}
+ */
+function favoritePageItem() {
+    return { id: 80, text: favFind(state.baseUrl) ? "Remove " + state.baseUrl + " from favorites" : "Add " + state.baseUrl + " to favorites" };
+}
+
+/**
  * Context menu of a release of a grid (or of the selected releases, when it is one of them).
  * @param {number} x
  * @param {number} y
@@ -6735,25 +7247,31 @@ function gridTileMenu(x, y, rel) {
     if (sel.length > 1) {
         const n = sel.length;
         items.push({ id: 1, text: "Send " + n + " releases to Bandcamp playlist" });
-        if (isLib) items.push({ id: 2, text: "Remove " + n + " releases from local library (deletes their files)" });
-        else items.push({ id: 3, text: "Save " + n + " releases to local library", disabled: sel.every(isSaved) });
+        if (isLib) items.push({ id: 2, text: "Remove " + n + " releases from saved releases (deletes files)" });
+        else items.push({ id: 3, text: "Save " + n + " releases offline", disabled: sel.every(isSaved) });
     } else {
         const sb = saveButtonState(rel);
         items.push({ id: 4, text: "Play release" });
         items.push({ id: 1, text: "Send to Bandcamp playlist", disabled: !!queueFind(rel.url) });
-        if (isLib) items.push({ id: 2, text: "Remove from local library" });
-        else items.push({ id: 3, text: sb.state === "save" ? "Save to local library" : "Saved in local library", disabled: sb.state !== "save" });
+        if (isLib) items.push({ id: 2, text: "Remove from saved releases (deletes files)" });
+        else items.push({ id: 3, text: sb.state === "save" ? "Save release offline" : "Saved offline", disabled: sb.state !== "save" });
         if (sb.state === "retry") items.push({ id: 5, text: "Retry failed tracks" });
     }
     items.push({ separator: true });
     items.push({ id: 6, text: "Add all " + shown.length + " releases shown to playlist", disabled: shown.length === 0 });
+    if (!isLib && state.baseUrl) {
+        items.push({ separator: true });
+        items.push(favoritePageItem());
+    }
     const id = showContextMenu(x, y, items);
-    if (id === 1) {
+    if (id === 80) {
+        toggleFavorite();
+    } else if (id === 1) {
         if (sel.length > 1) addManyToQueue(sel);
         else addToQueue(rel);
     } else if (id === 2) {
         for (let i = 0; i < sel.length; i++) removeFromLibrary(sel[i]);
-        if (sel.length > 1) showStatusNotice("Removed " + sel.length + " releases from local library");
+        if (sel.length > 1) showStatusNotice("Removed " + sel.length + " releases from saved releases");
         clearGridSelection();
     } else if (id === 3) {
         if (sel.length > 1) saveManyToLibrary(sel);
@@ -6778,11 +7296,17 @@ function gridTileMenu(x, y, rel) {
  */
 function gridSpaceMenu(x, y) {
     const shown = currentGridList();
-    const id = showContextMenu(x, y, [
+    const items = [
         { id: 1, text: "Add all " + shown.length + " releases shown to playlist", disabled: shown.length === 0 },
         { id: 2, text: "Select all (Ctrl+A)", disabled: shown.length === 0 }
-    ]);
-    if (id === 1) addManyToQueue(shown);
+    ];
+    if (state.tab === "all" && state.baseUrl) {
+        items.push({ separator: true });
+        items.push(favoritePageItem());
+    }
+    const id = showContextMenu(x, y, items);
+    if (id === 80) toggleFavorite();
+    else if (id === 1) addManyToQueue(shown);
     else if (id === 2) {
         state.gridSelList = shown.slice();
         window.Repaint();
