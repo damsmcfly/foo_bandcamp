@@ -214,7 +214,7 @@ cropped to a square.</p>
 grid width above the releases.</p>
 <ul>
 <li><strong>Click</strong> a release to show it in the header and highlight it; click beside the releases to clear the highlight. <strong>Middle-click</strong>, or right-click → <em>Send to Bandcamp playlist</em>, adds it
-  to the playlist. A green ✓ on a tile marks a release already in the playlist; a green ► marks the one playing.</li>
+  to the playlist. Add a release as many times as you like: each copy is played in its turn. A green ✓ on a tile marks a release already in the playlist; a green ► marks the one playing.</li>
 <li><strong>Sort menu</strong> (top right of the panel): <em>Release name</em>; <em>Artist name</em> when the releases have different artists.
   (<em>Date</em> appears only if every release's year is already known; Bandcamp's grid gives no dates and loading every
   release page would mean hundreds of requests.)</li>
@@ -673,11 +673,12 @@ lines) written in plain JavaScript with no external dependencies. It is organise
   <code>tracks[] = { num, title, artist, duration, file }</code>, where <code>file</code> is the Bandcamp stream URL (empty for library
   releases loaded from disk). Releases shared between tabs are the <em>same object</em>, so a loaded tracklist is loaded once.</li>
 <li><strong>Playlist entry</strong> (<code>state.queue[]</code>): <code>{ rel, expanded, order, custom, savedOrder }</code>; <code>order</code> lists track indexes in
-  playlist order, so removing or reordering tracks never touches the release itself.</li>
+  playlist order, so removing or reordering tracks never touches the release itself. A release added several times has one entry per
+  copy, all sharing the same <code>rel</code>.</li>
 <li><strong>Local library</strong> (<code>state.library[]</code>): release objects with <code>layout = { dir, paths[] }</code>, the files' actual locations,
   stored relative to the music folder in <code>library.json</code>. Because paths are stored, changing the naming template or
   moving the folder never loses a release.</li>
-<li><strong><code>state.plItems[]</code></strong>: a mirror of the foobar2000 "Bandcamp Releases" playlist (<code>{ rel, idx, path }</code> per item); it
+<li><strong><code>state.plItems[]</code></strong>: a mirror of the foobar2000 "Bandcamp Releases" playlist (<code>{ rel, idx, path, entry }</code> per item); it
   lets the panel know which track is playing and what is already queued.</li>
 <li><strong>Views</strong> (<code>getCatalogue</code>, <code>getLibraryView</code>): a sorted copy of a release list plus how to group it
   (<code>sectionOf</code>, <code>labelOf</code>, <code>entries</code> for the index). Cached until the data changes.</li>
