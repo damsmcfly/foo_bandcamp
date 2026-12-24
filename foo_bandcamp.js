@@ -103,7 +103,8 @@ setSaveDirectory(DEFAULT_SAVE_DIR);
 const CONFIG_FILE = STATE_DIR + "config.json";
 const RELEASES_FILE = STATE_DIR + "releases.json";
 const SAVE_PARALLEL = 2; // tracks downloaded at the same time when a release is saved
-const QUEUE_FILE = STATE_DIR + "playlist.json"; // the releases of the Playlist tab, in the order they were added
+const LISTS_FILE = STATE_DIR + "playlists.json"; // the playlists of the Playlist tab
+const QUEUE_FILE = STATE_DIR + "playlist.json";  // the only playlist of versions up to 1.1: read once, then left as it is
 const NEWS_FILE = STATE_DIR + "new-releases.json"; // what is known of the releases of the favorites, and which are new
 const FAVORITES_FILE = STATE_DIR + "favorites.json"; // the artist / label pages of the Favorites tab
 
@@ -139,7 +140,8 @@ let state = {
     tip: null,            // tooltip shown: { lines, x, y }
     tileSize: GRID_TILE_TARGET,  // preferred width of a cover tile in the grids (Settings)
     headerHeight: HEADER_HEIGHT, // height of the header (Settings)
-    queue: [],            // entries of the Playlist tab: { rel, expanded, order, custom, savedOrder }
+    lists: [],            // the playlists: { name, queue, scroll }; queue = entries { rel, expanded, order, custom, savedOrder }
+    list: null,           // the playlist shown, element of lists; state.queue is its queue (see below)
     sel: null,            // anchor of the playlist selection (last row clicked without Shift): { entry, idx } (idx null = the release row)
     selList: [],          // selected rows of the playlist (Ctrl / Shift click select several): [{ entry, idx }]
     selCaret: null,       // row reached last with the keyboard or the mouse: Up / Down start from it
@@ -179,6 +181,13 @@ let state = {
     urlIbeam: false,
     urlFocused: false
 };
+
+state.lists = [{ name: "Playlist", queue: [], scroll: 0 }];
+state.list = state.lists[0];
+Object.defineProperty(state, "queue", {
+    get: function () { return state.list.queue; },
+    set: function (v) { state.list.queue = v; }
+});
 
 const fontArtist = gdi.Font("Segoe UI", 16, 1);
 const fontTitle = gdi.Font("Segoe UI", 14, 0);
@@ -2022,7 +2031,7 @@ function applyReleases(base, title, list) {
     refreshFavorite(base, title, state.bandPhoto);
     noteVisit(base, list);
     state.releases = list.map(function (r) {
-        const q = queueFind(r.url);
+        const q = findAnywhere(r.url);
         return q ? q.rel : (libFind(r.url) || r); // a saved release plays from its files
     });
     if (state.tab !== "all") clearGridSelection();
@@ -2332,19 +2341,29 @@ function playRelease(rel, entry) {
  * would mean one page per release, which Bandcamp limits): they load when a row is shown, expanded or played.
  * Releases that are already there are added again.
  * @param {Object[]} list
+ * @param {Object} [target] - playlist, default: the one that is shown
  */
-function addManyToQueue(list) {
+function addManyToQueue(list, target) {
     let added = 0;
     for (let i = 0; i < list.length; i++) {
         const rel = list[i];
         if (!rel) continue;
-        pushEntry(rel);
+        pushEntry(rel, target);
         added++;
     }
     if (added === 0) return;
     saveQueue();
-    showStatusNotice("Added " + added + " release" + (added === 1 ? "" : "s") + " to the playlist");
+    showStatusNotice("Added " + added + " release" + (added === 1 ? "" : "s") + " to " + listLabel(target));
     window.Repaint();
+}
+
+/**
+ * How notices and menus call a playlist: by its name when there are several.
+ * @param {Object} [list] - default: the one that is shown
+ * @returns {string}
+ */
+function listLabel(list) {
+    return state.lists.length > 1 ? "\"" + (list || state.list).name + "\"" : "the playlist";
 }
 
 let bulkSaveList = [];    // releases waiting to be saved by "Save ... offline" on several releases
@@ -2418,6 +2437,8 @@ function pumpFetchQueue() {
 
 
 // ===================== Playlist (the releases added by the user) =====================
+// There can be several playlists (state.lists), one of them is shown (state.list). A track that plays goes on with the
+// next one of its own playlist, whichever is shown. state.queue is the content of the shown one.
 // state.queue holds one entry per added release: { rel, expanded, order, custom, savedOrder }. A release can be added
 // several times: its entries share the same rel, but each has its own track order and is played on its own.
 //   rel        the release (shared with the catalogue when it is on the loaded page)
@@ -2457,19 +2478,177 @@ function queueFind(url) {
  * @returns {Object|null}
  */
 function liveEntry(rel, entry) {
-    return entry && state.queue.indexOf(entry) >= 0 ? entry : queueFind(rel.url);
+    return entry && listOf(entry) ? entry : queueFind(rel.url);
 }
 
 /**
- * Appends a new entry for a release to state.queue. Another entry of the same release shares its object, so the
- * tracklist is loaded once.
+ * The playlist that holds an entry, or null.
+ * @param {Object} entry
+ * @returns {Object|null}
+ */
+function listOf(entry) {
+    for (let i = 0; i < state.lists.length; i++) {
+        if (state.lists[i].queue.indexOf(entry) >= 0) return state.lists[i];
+    }
+    return null;
+}
+
+/**
+ * The entries of all playlists.
+ * @returns {Object[]}
+ */
+function allEntries() {
+    return state.lists.reduce(function (all, l) { return all.concat(l.queue); }, []);
+}
+
+/**
+ * The first entry of a release in any playlist, or null. All entries of a release share its object.
+ * @param {string} url
+ * @returns {Object|null}
+ */
+function findAnywhere(url) {
+    for (let i = 0; i < state.lists.length; i++) {
+        const q = state.lists[i].queue;
+        for (let k = 0; k < q.length; k++) if (q[k].rel.url === url) return q[k];
+    }
+    return null;
+}
+
+/**
+ * Shows a playlist.
+ * @param {Object} list - element of state.lists
+ */
+function showList(list) {
+    if (list === state.list || state.lists.indexOf(list) < 0) return;
+    state.list.scroll = state.scrollOffset;
+    state.list = list;
+    state.scrollOffset = list.scroll || 0;
+    state.drag = null;
+    state.dragCand = null;
+    clearRowSelection();
+    clampScrollOffset();
+    saveQueue();
+    window.Repaint();
+}
+
+/**
+ * A name that no other playlist has: "Techno", "Techno (2)"...
+ * @param {string} name
+ * @param {Object} [self] - the playlist that gets the name
+ * @returns {string}
+ */
+function uniqueListName(name, self) {
+    const base = cleanMetaString(name).substring(0, 60) || "Playlist";
+    const taken = function (n) {
+        return state.lists.some(function (l) { return l !== self && l.name.toLowerCase() === n.toLowerCase(); });
+    };
+    let out = base;
+    for (let i = 2; taken(out); i++) out = base + " (" + i + ")";
+    return out;
+}
+
+/**
+ * Adds an empty playlist at the end (it is not shown yet).
+ * @param {string} name
+ * @returns {Object}
+ */
+function createList(name) {
+    const list = { name: uniqueListName(name), queue: [], scroll: 0 };
+    state.lists.push(list);
+    return list;
+}
+
+/**
+ * Asks for a name and adds a playlist. Without an input box the playlist gets a standard name.
+ * @returns {Object|null} null when cancelled
+ */
+function askNewList() {
+    const def = uniqueListName("Playlist " + (state.lists.length + 1));
+    const name = typeof utils.InputBox === "function" ? promptText("Name of the new playlist:", "Bandcamp - new playlist", def) : def;
+    return name === null || !name.trim() ? null : createList(name);
+}
+
+/**
+ * Asks for a new name for the playlist that is shown.
+ */
+function renameList() {
+    const name = promptText("Name of the playlist:", "Bandcamp - rename playlist", state.list.name);
+    if (name === null || !name.trim()) return;
+    state.list.name = uniqueListName(name, state.list);
+    saveQueue();
+    window.Repaint();
+}
+
+/**
+ * Deletes the playlist that is shown (the last one stays). Can be undone.
+ */
+function deleteList() {
+    if (state.lists.length < 2) return;
+    const restore = playlistRestorer();
+    const gone = state.list;
+    const i = state.lists.indexOf(gone);
+    showList(state.lists[i > 0 ? i - 1 : 1]);
+    state.lists.splice(i, 1);
+    forgetLastPlaying();
+    saveQueue();
+    resetUpcoming();
+    offerUndo("Playlist \"" + gone.name + "\" deleted", restore);
+}
+
+/**
+ * Moves releases of the playlist that is shown to the end of another one. Can be undone.
+ * @param {Object[]} entries
+ * @param {Object} target - element of state.lists
+ * @param {function()} [restore] - from playlistRestorer(), when the target was just created
+ */
+function moveToList(entries, target, restore) {
+    if (entries.length === 0 || target === state.list) return;
+    const created = restore ? [target] : [];
+    restore = restore || playlistRestorer();
+    state.queue = state.queue.filter(function (q) { return entries.indexOf(q) < 0; });
+    target.queue = target.queue.concat(entries);
+    clearRowSelection();
+    clampScrollOffset();
+    saveQueue();
+    resetUpcoming();
+    offerUndo("Moved to \"" + target.name + "\": " + (entries.length === 1 ? entries[0].rel.title : entries.length + " releases"), function () {
+        restore(null, created);
+    });
+}
+
+/**
+ * Menu items that name the other playlists, with a new one at the end.
+ * @param {string} verb - "Move to" or "Send to"
+ * @param {number} firstId - id of the first playlist of state.lists; the new playlist has firstId + 99
+ * @returns {Object[]}
+ */
+function listMenuItems(verb, firstId) {
+    const items = [];
+    state.lists.slice(0, 99).forEach(function (l, i) {
+        if (l !== state.list) items.push({ id: firstId + i, text: verb + " \"" + l.name + "\"" });
+    });
+    items.push({ id: firstId + 99, text: verb + " a new playlist..." });
+    return items;
+}
+
+/**
+ * Forgets the entry that played last when it is in no playlist any more.
+ */
+function forgetLastPlaying() {
+    if (state.lastPlayingEntry && !listOf(state.lastPlayingEntry)) state.lastPlayingEntry = null;
+}
+
+/**
+ * Appends a new entry for a release to the playlist that is shown, or to the given one. Another entry of the same
+ * release shares its object, so the tracklist is loaded once.
  * @param {Object} rel
+ * @param {Object} [list] - playlist, default: the one that is shown
  * @returns {Object} the new entry
  */
-function pushEntry(rel) {
-    const same = queueFind(rel.url);
+function pushEntry(rel, list) {
+    const same = findAnywhere(rel.url);
     const q = { rel: same ? same.rel : rel, expanded: false, order: null, custom: false, savedOrder: null };
-    state.queue.push(q);
+    (list || state.list).queue.push(q);
     return q;
 }
 
@@ -2538,13 +2717,15 @@ function entryDuration(q) {
  * Appends a release to the end of the playlist (the order of adding is kept) and tells the user in the
  * header. A release that is already there is added again.
  * @param {Object} rel
+ * @param {Object} [target] - playlist, default: the one that is shown
  */
-function addToQueue(rel) {
+function addToQueue(rel, target) {
     if (!rel) return;
-    const again = !!queueFind(rel.url);
-    queueFetch(pushEntry(rel).rel); // its tracklist gives the duration shown on the release row
+    const list = target || state.list;
+    const again = list.queue.some(function (q) { return q.rel.url === rel.url; });
+    queueFetch(pushEntry(rel, list).rel); // its tracklist gives the duration shown on the release row
     saveQueue();
-    showStatusNotice((again ? "Added to playlist again: " : "Added to playlist: ") + rel.title);
+    showStatusNotice("Added to " + (state.lists.length > 1 ? listLabel(list) : "playlist") + (again ? " again: " : ": ") + rel.title);
     window.Repaint();
 }
 
@@ -2668,22 +2849,30 @@ function clearRowSelection() {
 }
 
 /**
- * Remembers the playlist before something is removed from it.
- * @returns {function()} puts the removed releases and tracks back (what was added since then stays, at the end,
- *          except the entries of the optional array it is given)
+ * Remembers the playlists before something is removed from them, moved or deleted.
+ * @returns {function(Object[]=, Object[]=)} puts everything back (what was added since then stays, at the end, except
+ *          the entries and the playlists of the optional arrays it is given)
  */
 function playlistRestorer() {
-    const queue = state.queue.slice();
-    const orders = queue.map(function (q) { return { order: q.order ? q.order.slice() : null, custom: q.custom }; });
-    return function (drop) {
-        const added = state.queue.filter(function (q) { return queue.indexOf(q) < 0 && !(drop && drop.indexOf(q) >= 0); });
-        state.queue = queue.concat(added);
-        for (let i = 0; i < queue.length; i++) {
+    const shown = state.list;
+    const before = state.lists.map(function (l) { return { list: l, queue: l.queue.slice() }; });
+    const entries = allEntries();
+    const orders = entries.map(function (q) { return { order: q.order ? q.order.slice() : null, custom: q.custom }; });
+    return function (drop, dropLists) {
+        const isNew = function (q) { return entries.indexOf(q) < 0 && !(drop && drop.indexOf(q) >= 0); };
+        const later = state.lists.filter(function (l) { // playlists made since then
+            return !before.some(function (b) { return b.list === l; }) && !(dropLists && dropLists.indexOf(l) >= 0);
+        });
+        later.forEach(function (l) { l.queue = l.queue.filter(isNew); });
+        before.forEach(function (b) { b.list.queue = b.queue.concat(b.list.queue.filter(isNew)); });
+        state.lists = before.map(function (b) { return b.list; }).concat(later);
+        for (let i = 0; i < entries.length; i++) {
             const o = orders[i];
-            if (!o.order || !queue[i].order || o.order.length === queue[i].order.length) continue; // no track was removed
-            queue[i].order = o.order;
-            queue[i].custom = o.custom;
+            if (!o.order || !entries[i].order || o.order.length === entries[i].order.length) continue; // no track was removed
+            entries[i].order = o.order;
+            entries[i].custom = o.custom;
         }
+        showList(shown);
         saveQueue();
         clampScrollOffset();
         resetUpcoming();
@@ -2728,7 +2917,7 @@ function removeSelectedRows() {
         if (ord.length === 0) gone.push(s.entry);
     }
     state.queue = state.queue.filter(function (q) { return gone.indexOf(q) < 0; });
-    if (gone.indexOf(state.lastPlayingEntry) >= 0) state.lastPlayingEntry = null;
+    forgetLastPlaying();
     clearRowSelection();
     saveQueue();
     clampScrollOffset();
@@ -2752,7 +2941,7 @@ function removeEntry(q, restore) {
     state.queue.splice(i, 1);
     if (state.sel && state.sel.entry === q) state.sel = null;
     state.selList = state.selList.filter(function (s) { return s.entry !== q; });
-    if (state.lastPlayingEntry === q) state.lastPlayingEntry = null;
+    forgetLastPlaying();
     saveQueue();
     clampScrollOffset();
     resetUpcoming();
@@ -2795,7 +2984,7 @@ function clearQueue() {
     const restore = playlistRestorer();
     state.queue = [];
     clearRowSelection();
-    state.lastPlayingEntry = null;
+    forgetLastPlaying();
     state.scrollOffset = 0;
     saveQueue();
     resetUpcoming();
@@ -2947,8 +3136,9 @@ function changeSaveDirectory(path) {
     state.library = [];                // the library of the new folder (library.json lives in it)
     state.libScroll = 0;
     loadLibrary();
-    for (let i = 0; i < state.queue.length; i++) { // releases that only knew local files stream again
-        const r = state.queue[i].rel;
+    const entries = allEntries();
+    for (let i = 0; i < entries.length; i++) { // releases that only knew local files stream again
+        const r = entries[i].rel;
         if (r.info && !isSaved(r) && !r.info.tracks.some(function (t) { return !!t.file; })) {
             r.info = null;
             r.error = "";
@@ -3323,28 +3513,30 @@ function newReleasesOf(favs) {
 }
 
 /**
- * Puts releases in the playlist and shows it. Can be undone.
+ * Puts new releases in the playlist that is shown, or in a new one, and shows it. Can be undone.
  * @param {Object[]} list - releases, or elements of fav.fresh
- * @param {boolean} replace - they take the place of what is in the playlist
+ * @param {boolean} inNew - make a new playlist of them
  * @param {Object[]} favs - favorites whose new releases count as seen after this
  */
-function playlistFromNew(list, replace, favs) {
+function playlistFromNew(list, inNew, favs) {
     if (list.length === 0) return;
     const restore = playlistRestorer();
     const fresh = favs.map(function (f) { return f.fresh; });
-    const rels = list.map(function (r) { // the object that is already in use for this release, if any
-        const q = queueFind(r.url);
-        const loaded = state.releases.filter(function (x) { return x.url === r.url; })[0];
-        return (q && q.rel) || libFind(r.url) || loaded || {
+    const created = [];
+    if (inNew) {
+        const d = new Date();
+        created.push(createList("New releases, " + d.getDate() + " " + MONTHS[d.getMonth()]));
+        showList(created[0]);
+    }
+    const added = [];
+    list.forEach(function (r) {
+        if (queueFind(r.url)) return;
+        const loaded = state.releases.filter(function (x) { return x.url === r.url; })[0]; // the object that is already in use, if any
+        added.push(pushEntry(libFind(r.url) || loaded || {
             year: r.year || "", url: r.url, title: cleanMetaString(r.title), artist: cleanMetaString(r.artist),
             type: r.type || "album", artUrl: r.artUrl || "", info: null, loading: false, error: ""
-        };
+        }));
     });
-    if (replace) {
-        state.queue = [];
-        state.lastPlayingEntry = null;
-    }
-    const added = rels.filter(function (rel) { return !queueFind(rel.url); }).map(pushEntry);
     favs.forEach(function (f) { f.fresh = []; });
     saveNews();
     saveQueue();
@@ -3353,15 +3545,14 @@ function playlistFromNew(list, replace, favs) {
     clearRowSelection();
     state.tab = "playlist";
     state.hoveredTarget = null;
-    if (replace) state.scrollOffset = 0;
-    else if (added.length > 0) scrollToEntry(added[0]);
+    if (added.length > 0) scrollToEntry(added[0]);
     const n = added.length + " new release" + (added.length === 1 ? "" : "s");
-    offerUndo(replace ? "Playlist replaced with " + n : (added.length === 0 ? "Already in the playlist" : "Added " + n + " to the playlist"), function () {
+    offerUndo(inNew ? "New playlist with " + n : (added.length === 0 ? "Already in " : "Added " + n + " to ") + listLabel(), function () {
         favs.forEach(function (f, i) {
             f.fresh = fresh[i].concat(f.fresh.filter(function (r) { return !fresh[i].some(function (o) { return o.url === r.url; }); }));
         });
         saveNews();
-        restore(added);
+        restore(added, created);
     });
 }
 
@@ -3373,8 +3564,8 @@ function playlistFromNew(list, replace, favs) {
 function newReleaseItems(n) {
     const what = n + " new release" + (n === 1 ? "" : "s");
     return [
-        { id: 70, text: "Add " + what + " to playlist" },
-        { id: 71, text: "Make a playlist of " + (n === 1 ? "it" : "them") + " (replaces the current one)" }
+        { id: 70, text: "Add " + what + " to " + listLabel() },
+        { id: 71, text: "Make a new playlist of " + (n === 1 ? "it" : "them") }
     ];
 }
 
@@ -4367,10 +4558,10 @@ function autoExpandCollapse() {
     if (entry === state.lastPlayingEntry) return;
     const prev = state.lastPlayingEntry;
     state.lastPlayingEntry = entry;
-    if (prev && state.queue.indexOf(prev) >= 0) prev.expanded = false;
+    if (prev && listOf(prev)) prev.expanded = false;
     if (entry) {
         entry.expanded = true;
-        if (state.tab === "playlist") scrollToEntry(entry);
+        if (state.tab === "playlist") scrollToEntry(entry); // does nothing when another playlist is shown
     }
     clampScrollOffset();
 }
@@ -4392,58 +4583,86 @@ function scrollToEntry(q) {
 }
 
 /**
- * Saves the playlist: release list and (only when the user changed it) the track order.
+ * Saves the playlists: release lists and (only when the user changed it) the track orders.
  */
 function saveQueue() {
     try {
-        utils.WriteTextFile(QUEUE_FILE, JSON.stringify(state.queue.map(function (q) {
-            const r = q.rel;
-            return {
-                url: r.url, title: r.title, artist: r.artist, type: r.type, artUrl: r.artUrl,
-                order: (q.custom && q.order) ? q.order : null
-            };
-        }), null, 2));
+        utils.WriteTextFile(LISTS_FILE, JSON.stringify({
+            current: state.lists.indexOf(state.list),
+            lists: state.lists.map(function (l) {
+                return {
+                    name: l.name,
+                    releases: l.queue.map(function (q) {
+                        const r = q.rel;
+                        return {
+                            url: r.url, title: r.title, artist: r.artist, type: r.type, artUrl: r.artUrl,
+                            order: (q.custom && q.order) ? q.order : ((q.custom && q.savedOrder) || null)
+                        };
+                    })
+                };
+            })
+        }, null, 2));
     } catch (e) {
         console.log("Bandcamp panel playlist save error:", e);
     }
 }
 
 /**
- * Restores the saved playlist. A release that is also in the loaded catalogue shares its object.
+ * Restores the saved playlists (or the only one of an earlier version). A release that is also in the loaded catalogue,
+ * in the library or in another playlist shares its object.
  */
 function loadQueue() {
+    const readJson = function (path) {
+        const raw = utils.ReadTextFile(path);
+        return raw ? JSON.parse(raw.replace(/^\uFEFF/, "")) : null;
+    };
     try {
-        const raw = utils.ReadTextFile(QUEUE_FILE);
-        if (!raw) return;
-        const arr = JSON.parse(raw.replace(/^\uFEFF/, ""));
-        if (!Array.isArray(arr)) return;
-        for (let i = 0; i < arr.length; i++) {
-            const r = arr[i];
-            if (!r || typeof r.url !== "string" || typeof r.title !== "string") continue;
-            const same = queueFind(r.url); // the release is there more than once: share its object
-            let rel = same ? same.rel : libFind(r.url);
-            for (let k = 0; !rel && k < state.releases.length; k++) {
-                if (state.releases[k].url === r.url) rel = state.releases[k];
-            }
-            if (!rel) {
-                rel = {
-                    url: r.url,
-                    title: cleanMetaString(r.title),
-                    artist: cleanMetaString(r.artist),
-                    type: r.type || "album",
-                    artUrl: typeof r.artUrl === "string" ? r.artUrl : "",
-                    info: null,
-                    loading: false,
-                    error: ""
-                };
-            }
-            const saved = Array.isArray(r.order) ? r.order : null;
-            state.queue.push({ rel: rel, expanded: false, order: null, custom: !!saved, savedOrder: saved });
-            queueFetch(rel);
-        }
+        const d = readJson(LISTS_FILE);
+        const old = d ? null : readJson(QUEUE_FILE);
+        const saved = d && Array.isArray(d.lists) ? d.lists : [{ name: "Playlist", releases: old }];
+        state.lists = [];
+        saved.forEach(function (l) {
+            if (!l || !Array.isArray(l.releases)) return;
+            const list = createList(typeof l.name === "string" ? l.name : "");
+            l.releases.forEach(function (r) {
+                if (r && typeof r.url === "string" && typeof r.title === "string") loadEntry(list, r);
+            });
+        });
+        if (d && state.lists[d.current]) state.list = state.lists[d.current];
+        else if (state.lists.length > 0) state.list = state.lists[0];
     } catch (e) {
         console.log("Bandcamp panel playlist load error:", e);
     }
+    if (state.lists.length === 0) state.list = createList("Playlist");
+    if (state.lists.indexOf(state.list) < 0) state.list = state.lists[0];
+    state.queue.forEach(function (q) { queueFetch(q.rel); }); // the other playlists load their tracklists when they are shown
+}
+
+/**
+ * Adds a saved entry to a playlist.
+ * @param {Object} list
+ * @param {Object} r - element of "releases" in the file
+ */
+function loadEntry(list, r) {
+    const same = findAnywhere(r.url);
+    let rel = same ? same.rel : libFind(r.url);
+    for (let k = 0; !rel && k < state.releases.length; k++) {
+        if (state.releases[k].url === r.url) rel = state.releases[k];
+    }
+    if (!rel) {
+        rel = {
+            url: r.url,
+            title: cleanMetaString(r.title),
+            artist: cleanMetaString(r.artist),
+            type: r.type || "album",
+            artUrl: typeof r.artUrl === "string" ? r.artUrl : "",
+            info: null,
+            loading: false,
+            error: ""
+        };
+    }
+    const saved = Array.isArray(r.order) ? r.order : null;
+    list.queue.push({ rel: rel, expanded: false, order: null, custom: !!saved, savedOrder: saved });
 }
 
 // ===================== Playback =====================
@@ -4896,8 +5115,9 @@ function getNextTrack(rel, idx, entry) {
             if (trackPlayable(q.rel, ord[i])) return { rel: q.rel, idx: ord[i], entry: q };
         }
     }
-    for (let r = state.queue.indexOf(q) + 1; r < state.queue.length; r++) {
-        const nq = state.queue[r];
+    const queue = listOf(q).queue; // its own playlist, even when another one is shown
+    for (let r = queue.indexOf(q) + 1; r < queue.length; r++) {
+        const nq = queue[r];
         if (nq.rel.info) {
             const o = entryOrder(nq);
             for (let i = 0; i < o.length; i++) {
@@ -5872,7 +6092,7 @@ function on_playback_seek(time) {
  * @returns {Object[]}
  */
 function queueCopies(url) {
-    return state.queue.filter(function (q) { return q.rel.url === url; });
+    return allEntries().filter(function (q) { return q.rel.url === url; });
 }
 
 /**
@@ -5891,7 +6111,7 @@ function resumeEntry() {
 function resumeRelease() {
     const r = state.resume;
     if (!r) return null;
-    const q = queueFind(r.url);
+    const q = findAnywhere(r.url);
     if (q) return q.rel;
     const lib = libFind(r.url);
     if (lib) return lib;
@@ -5922,8 +6142,9 @@ function resumePlayback() {
     const r = state.resume;
     if (!r) return;
     let rel = resumeRelease();
-    if (!queueFind(rel.url)) addToQueue(rel);
+    if (!findAnywhere(rel.url)) addToQueue(rel);
     const q = resumeEntry();
+    showList(listOf(q));
     rel = q.rel;
     showStatusNotice("Resuming " + (r.track || rel.title) + " at " + formatDuration(r.time));
     whenLoaded(rel, function () {
@@ -6002,7 +6223,7 @@ function on_mouse_move(x, y, mask) {
                 state.drag = { src: state.dragCand, before: null };
             }
             if (state.drag) {
-                updateDrag(y);
+                updateDrag(x, y);
                 return;
             }
         }
@@ -6070,7 +6291,8 @@ function on_mouse_lbtn_up(x, y, mask) {
     if (state.drag) { // end of a drag and drop in the playlist
         const d = state.drag;
         state.drag = null;
-        applyDrop(d);
+        if (d.overList) moveToList([d.src.entry], d.overList);
+        else applyDrop(d);
         window.Repaint();
         return;
     }
@@ -6204,6 +6426,16 @@ function on_mouse_lbtn_up(x, y, mask) {
     } else if (hit.type === "tileremove") {
         if (state.tab === "fav") removeFavorites([hit.rel]);
         else removeFromLibrary([hit.rel]);
+    } else if (hit.type === "list") {
+        showList(hit.list);
+    } else if (hit.type === "listall") {
+        openListsMenu(hit.rect.x, hit.rect.y + hit.rect.h);
+    } else if (hit.type === "listnew") {
+        const list = askNewList();
+        if (list) {
+            showList(list);
+            showStatusNotice("New playlist: " + list.name);
+        }
     } else if (hit.type === "bandcamp") {
         openReleasePage(hit.rel);
     } else if (hit.type === "save") {
@@ -6240,7 +6472,7 @@ function releaseDurationText(q) {
 function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
     playlistLayout = { items: [], endY: listY, atEnd: false, contentW: listW };
     if (rows.length === 0) {
-        drawEmptyMessage(gr, "The playlist is empty. On an artist or label page, middle-click a release or right-click it and choose \"Send to Bandcamp playlist\".",
+        drawEmptyMessage(gr, "The playlist is empty. On an artist or label page, middle-click a release, or right-click it, to send it here.",
             pad, listY, listW, listRect.h);
         return;
     }
@@ -6880,7 +7112,8 @@ function helpLines() {
         return [
             "Double-click a release to show or hide its tracks",
             "Double-click a track to play it",
-            "Drag a release or a track to reorder",
+            "Drag a release or a track to reorder, or a release onto another playlist",
+            "Right-click a playlist's name to rename or delete it",
             "Ctrl / Shift + click to select several rows",
             "Up / Down to move, Enter to play, Space to show or hide tracks",
             "Delete to remove the selected rows, Ctrl + Z to undo",
@@ -6934,7 +7167,8 @@ function drawTabBar(gr, x, y, w, hoveredKey) {
         { id: "fav", name: "Favorite pages", count: state.favorites.length || -1, fresh: newReleasesOf(state.favorites).length }, // -1: no "(0)"
         { id: "all", name: state.loadingPage ? "Loading\u2026" : (shownName || "Artist / label"), count: name && !state.loadingPage ? state.releases.length : -1 },
         { id: "lib", name: "Saved releases", count: state.library.length || -1 },
-        { id: "playlist", name: "Playlist", count: state.queue.length || -1 }
+        state.lists.length > 1 ? { id: "playlist", name: "Playlists", count: state.lists.length } :
+            { id: "playlist", name: "Playlist", count: state.queue.length || -1 }
     ];
     const gap = 4;
     const iconS = 18;
@@ -7041,9 +7275,94 @@ function drawEmptyMessage(gr, text, x, y, w, h) {
  * @returns {boolean}
  */
 function panelHasToolbar() {
+    if (state.tab === "playlist") return true;
     if (state.tab === "fav") return state.favorites.length > 0;
     if (state.tab === "all") return state.releases.length > 0 && availableSorts("all").length >= 2;
     return state.tab === "lib" && state.library.length > 0;
+}
+
+/**
+ * Draws the row of playlists at the top of the Playlist tab: a button for each, then "+ New playlist". When they do not
+ * all fit, the ones around the shown one are drawn, and a button with the menu of all of them.
+ * @param {GdiGraphics} gr
+ * @param {number} x
+ * @param {number} y
+ * @param {number} w
+ * @param {number} h
+ * @param {string|null} hoveredKey
+ */
+function drawListBar(gr, x, y, w, h, hoveredKey) {
+    const gap = 6;
+    const playing = state.playing ? listOf(liveEntry(state.playing.rel, state.playing.entry)) : null;
+    const chips = state.lists.map(function (l) {
+        const name = l.name.length > TAB_NAME_MAX ? l.name.substring(0, TAB_NAME_MAX).trim() + "\u2026" : l.name;
+        const label = name + " (" + l.queue.length + ")";
+        const iconW = l === playing ? 13 : 0;
+        return { list: l, label: label, iconW: iconW, w: measureTextWidth(gr, label, fontDiscogsBtn) + 20 + iconW };
+    });
+    const button = function (bx, bw, label, key, type, active, list, iconW) {
+        const rect = { x: bx, y: y, w: bw, h: h };
+        const isHov = hoveredKey === key;
+        const isDrop = !!(list && state.drag && state.drag.overList === list);
+        hitTargets.push({ rect: rect, type: type, key: key, list: list, label: label });
+        gr.FillSolidRect(bx, y, bw, h, isDrop ? C.dragFill : (active || isHov ? C.linkHover : C.ctrlBg2));
+        gr.DrawRect(bx, y, bw, h, 1, isDrop || active ? C.accent : (isHov ? C.accentDim : C.border2));
+        if (iconW) drawIcon(gr, "play", bx + 9, y + Math.floor((h - 9) / 2), 9, C.accent);
+        gr.GdiDrawText(label, fontDiscogsBtn, active || isHov ? C.accent : C.textSoft, bx + 8 + (iconW || 0), y, bw - 16 - (iconW || 0), h, FLAGS_BTN | DT_END_ELLIPSIS);
+    };
+
+    let newLabel = "+ New playlist";
+    let newW = measureTextWidth(gr, newLabel, fontDiscogsBtn) + 20;
+    const width = function (from, to) {
+        let sum = 0;
+        for (let i = from; i <= to; i++) sum += chips[i].w + gap;
+        return sum;
+    };
+    let from = 0;
+    let to = chips.length - 1;
+    let allLabel = "";
+    let allW = 0;
+    if (width(from, to) + newW > w) {
+        newLabel = "+";
+        newW = 24;
+    }
+    if (width(from, to) + newW > w) {
+        allLabel = "All " + chips.length + " \u25BC";
+        allW = chips.length > 1 ? measureTextWidth(gr, allLabel, fontDiscogsBtn) + 20 : 0;
+        const room = w - newW - (allW ? allW + gap : 0);
+        from = to = state.lists.indexOf(state.list);
+        chips[from].w = Math.max(30, Math.min(chips[from].w, room - gap));
+        for (let grown = true; grown;) {
+            grown = false;
+            if (to + 1 < chips.length && width(from, to + 1) <= room) { to++; grown = true; }
+            if (from > 0 && width(from - 1, to) <= room) { from--; grown = true; }
+        }
+    }
+    let cx = x;
+    for (let i = from; i <= to; i++) {
+        const c = chips[i];
+        button(cx, c.w, c.label, "list:" + i, "list", c.list === state.list, c.list, c.iconW);
+        if (c.list.name.length > TAB_NAME_MAX || c.w < 60) addTip({ x: cx, y: y, w: c.w, h: h }, [c.list.name]);
+        cx += c.w + gap;
+    }
+    if (allW) {
+        button(cx, allW, allLabel, "listall", "listall", false, null, 0);
+        cx += allW + gap;
+    }
+    button(cx, newW, newLabel, "listnew", "listnew", false, null, 0);
+    if (newLabel === "+") addTip({ x: cx, y: y, w: newW, h: h }, ["New playlist"]);
+}
+
+/**
+ * Menu of all the playlists, when their buttons do not all fit.
+ * @param {number} x
+ * @param {number} y
+ */
+function openListsMenu(x, y) {
+    const id = showContextMenu(x, y, state.lists.map(function (l, i) {
+        return { id: i + 1, text: l.name + " (" + l.queue.length + ")", checked: l === state.list };
+    }));
+    if (id > 0) showList(state.lists[id - 1]);
 }
 
 /**
@@ -7065,6 +7384,11 @@ function drawPanelToolbar(gr, x, y, w, hoveredKey) {
         const bw = measureTextWidth(gr, label, fontDiscogsBtn) + 22;
         drawToolButton(gr, openFolderRect, x, y, bw, h, label, "action:open_library", hoveredKey);
         left += bw + 8;
+    }
+
+    if (state.tab === "playlist") {
+        drawListBar(gr, x, y, w, h, hoveredKey);
+        return;
     }
 
     if (state.tab === "fav") {
@@ -7857,10 +8181,18 @@ function dropIndicatorY() {
 
 /**
  * A drag is in progress: scrolls the list when the mouse is near its top or bottom edge and finds the drop
- * position under the mouse.
+ * position under the mouse. A release can also be dropped on the button of another playlist.
+ * @param {number} x
  * @param {number} y
  */
-function updateDrag(y) {
+function updateDrag(x, y) {
+    const hit = y < listRect.y ? findHitTarget(x, y) : null;
+    state.drag.overList = hit && hit.type === "list" && hit.list !== state.list && state.drag.src.type === "head" ? hit.list : null;
+    if (y < listRect.y - 4) { // among the playlist buttons: the row is not dropped in this playlist
+        state.drag.before = null;
+        window.Repaint();
+        return;
+    }
     if (y < listRect.y + 12 && state.scrollOffset > 0) {
         state.scrollOffset--;
     } else if (y > listRect.y + listRect.h - 12 && state.scrollOffset < getMaxScrollOffset()) {
@@ -8133,11 +8465,16 @@ function on_mouse_rbtn_up(x, y, mask) {
         return false;
     }
     if (state.tab === "playlist") {
+        if (hit && hit.type === "list") { // its menu is about the playlist, so that one is shown
+            showList(hit.list);
+            playlistCommonAction(showContextMenu(x, y, playlistCommonItems().concat(playlistOwnItems())));
+            return true;
+        }
         const inPlaylist = pointInRect(x, y, listRect);
         const isRow = hit && (hit.type === "head" || hit.type === "track");
         if (isRow) return playlistRowMenu(x, y, hit);
         if (inPlaylist) {
-            const id = showContextMenu(x, y, playlistCommonItems());
+            const id = showContextMenu(x, y, playlistCommonItems().concat(playlistOwnItems()));
             playlistCommonAction(id);
             return true;
         }
@@ -8158,12 +8495,26 @@ function playlistCommonItems() {
 }
 
 /**
- * Runs a menu item of playlistCommonItems.
+ * Runs a menu item of playlistCommonItems or playlistOwnItems.
  * @param {number} id
  */
 function playlistCommonAction(id) {
     if (id === 90) saveManyToLibrary(state.queue.map(function (q) { return q.rel; }));
     else if (id === 91) clearQueue();
+    else if (id === 92) renameList();
+    else if (id === 93) deleteList();
+}
+
+/**
+ * The menu items about the playlist itself (ids 92 and 93).
+ * @returns {Object[]}
+ */
+function playlistOwnItems() {
+    return [
+        { separator: true },
+        { id: 92, text: "Rename playlist..." },
+        { id: 93, text: "Delete playlist", disabled: state.lists.length < 2 }
+    ];
 }
 
 /**
@@ -8196,6 +8547,7 @@ function playlistRowMenu(x, y, hit) {
         window.Repaint();
     }
     const rel = hit.entry.rel;
+    const toMove = state.queue.filter(function (q) { return isRowSelected(q, null); }); // selected releases, in order
     const host = (rel.url.match(/^https?:\/\/([^\/?#]+)/i) || ["", ""])[1];
     let items;
     let toSave = []; // releases among several selected rows
@@ -8209,6 +8561,7 @@ function playlistRowMenu(x, y, hit) {
                 disabled: toSave.every(isSaved)
             }, { separator: true });
         }
+        if (toMove.length > 0) items = items.concat(listMenuItems("Move " + toMove.length + " release" + (toMove.length === 1 ? "" : "s") + " to", 200), [{ separator: true }]);
         items.push({ id: 1, text: "Remove " + state.selList.length + " selected items from playlist" });
     } else if (hit.type === "head") {
         const sb = saveButtonState(rel);
@@ -8220,7 +8573,7 @@ function playlistRowMenu(x, y, hit) {
             { id: 8, text: "Open on Bandcamp" }
         ];
         if (host) items.push({ id: 9, text: "Show all releases of " + host, disabled: state.loadingPage });
-        items.push({ separator: true }, { id: 2, text: "Remove from playlist" });
+        items = items.concat([{ separator: true }], listMenuItems("Move to", 200), [{ separator: true }, { id: 2, text: "Remove from playlist" }]);
     } else {
         items = [{ id: 4, text: "Play track" }, { id: 5, text: "Remove track from playlist" }];
     }
@@ -8237,6 +8590,11 @@ function playlistRowMenu(x, y, hit) {
     else if (id === 8) openReleasePage(rel);
     else if (id === 9) showPageOf(rel);
     else if (id === 10) saveManyToLibrary(toSave);
+    else if (id === 299) {
+        const restore = playlistRestorer();
+        const list = askNewList();
+        if (list) moveToList(toMove, list, restore);
+    } else if (id >= 200 && id < 299) moveToList(toMove, state.lists[id - 200]);
     else playlistCommonAction(id);
     return true;
 }
@@ -8268,19 +8626,21 @@ function gridTileMenu(x, y, rel) {
     let items = [];
     if (sel.length > 1) {
         const n = sel.length;
-        items.push({ id: 1, text: "Send " + n + " releases to Bandcamp playlist" });
+        items.push({ id: 1, text: "Send " + n + " releases to " + (state.lists.length > 1 ? listLabel() : "Bandcamp playlist") });
+        items = items.concat(listMenuItems("Send " + n + " releases to", 300));
         if (isLib) items.push({ id: 2, text: "Remove " + n + " releases from saved releases (deletes files)" });
         else items.push({ id: 3, text: "Save " + n + " releases offline", disabled: sel.every(isSaved) });
     } else {
         const sb = saveButtonState(rel);
         items.push({ id: 4, text: "Play release" });
-        items.push({ id: 1, text: "Send to Bandcamp playlist" + (queueFind(rel.url) ? " again" : "") });
+        items.push({ id: 1, text: "Send to " + (state.lists.length > 1 ? listLabel() : "Bandcamp playlist") + (queueFind(rel.url) ? " again" : "") });
+        items = items.concat(listMenuItems("Send to", 300));
         if (isLib) items.push({ id: 2, text: "Remove from saved releases (deletes files)" });
         else items.push({ id: 3, text: sb.state === "save" ? "Save release offline" : "Saved offline", disabled: sb.state !== "save" });
         if (sb.state === "retry") items.push({ id: 5, text: "Retry failed tracks" });
     }
     items.push({ separator: true });
-    items.push({ id: 6, text: "Add all " + shown.length + " releases shown to playlist", disabled: shown.length === 0 });
+    items.push({ id: 6, text: "Add all " + shown.length + " releases shown to " + listLabel(), disabled: shown.length === 0 });
     const marked = isLib ? [] : markedReleases();
     if (marked.length > 0) items = items.concat(newReleaseItems(marked.length));
     if (!isLib && state.baseUrl) {
@@ -8295,6 +8655,10 @@ function gridTileMenu(x, y, rel) {
     } else if (id === 1) {
         if (sel.length > 1) addManyToQueue(sel);
         else addToQueue(rel);
+    } else if (id >= 300 && id <= 399) {
+        const target = id === 399 ? askNewList() : state.lists[id - 300];
+        if (target && sel.length > 1) addManyToQueue(sel, target);
+        else if (target) addToQueue(rel, target);
     } else if (id === 2) {
         removeFromLibrary(sel);
         clearGridSelection();
@@ -8322,7 +8686,7 @@ function gridTileMenu(x, y, rel) {
 function gridSpaceMenu(x, y) {
     const shown = currentGridList();
     let items = [
-        { id: 1, text: "Add all " + shown.length + " releases shown to playlist", disabled: shown.length === 0 },
+        { id: 1, text: "Add all " + shown.length + " releases shown to " + listLabel(), disabled: shown.length === 0 },
         { id: 2, text: "Select all (Ctrl+A)", disabled: shown.length === 0 }
     ];
     const marked = state.tab === "all" ? markedReleases() : [];
