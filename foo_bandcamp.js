@@ -6428,6 +6428,8 @@ function on_mouse_lbtn_up(x, y, mask) {
         else removeFromLibrary([hit.rel]);
     } else if (hit.type === "list") {
         showList(hit.list);
+    } else if (hit.type === "foldall") {
+        setAllExpanded(!state.queue.some(function (q) { return q.expanded; }));
     } else if (hit.type === "listall") {
         openListsMenu(hit.rect.x, hit.rect.y + hit.rect.h);
     } else if (hit.type === "listnew") {
@@ -7354,6 +7356,85 @@ function drawListBar(gr, x, y, w, h, hoveredKey) {
 }
 
 /**
+ * What the shown playlist holds. Releases whose tracklist is not loaded (yet) are not in the tracks and the time, so
+ * these are then a minimum.
+ * @returns {{releases: string, tracks: string, time: string}} time is "" while nothing is known
+ */
+function playlistSummary() {
+    let tracks = 0;
+    let sec = 0;
+    let missing = false;
+    state.queue.forEach(function (q) {
+        if (!q.rel.info) {
+            missing = true;
+            return;
+        }
+        tracks += entryOrder(q).length;
+        sec += entryDuration(q);
+    });
+    const plural = function (n, what) { return n + " " + what + (n === 1 ? "" : "s"); };
+    const min = Math.round(sec / 60);
+    const time = min >= 60 ? Math.floor(min / 60) + " h " + String(min % 60).padStart(2, "0") + " min" : Math.max(1, min) + " min";
+    return {
+        releases: plural(state.queue.length, "release"),
+        tracks: missing ? "" : plural(tracks, "track"),
+        time: sec > 0 ? (missing ? "at least " : "") + time : ""
+    };
+}
+
+/**
+ * Draws the summary of the shown playlist and the "Fold all" / "Unfold all" button at the right of the footer. In a
+ * narrow panel the summary gets shorter, then only the button is left, then nothing.
+ * @param {GdiGraphics} gr
+ * @param {number} left - end of what is on the left of the footer
+ * @param {number} right
+ * @param {number} y
+ * @param {string|null} hoveredKey
+ */
+function drawPlaylistSummary(gr, left, right, y, hoveredKey) {
+    if (state.queue.length === 0) return;
+    const label = state.queue.some(function (q) { return q.expanded; }) ? "Fold all" : "Unfold all";
+    const bw = measureTextWidth(gr, "Unfold all", fontDiscogsBtn) + 20; // the same width for both
+    const bx = right - bw;
+    if (bx < left) return;
+    const key = "foldall";
+    const isHov = hoveredKey === key;
+    hitTargets.push({ rect: { x: bx, y: y, w: bw, h: FOOT_H }, type: "foldall", key: key, label: label });
+    gr.FillSolidRect(bx, y, bw, FOOT_H, isHov ? C.linkHover : C.ctrlBg2);
+    gr.DrawRect(bx, y, bw, FOOT_H, 1, isHov ? C.accentDim : C.border);
+    gr.GdiDrawText(label, fontDiscogsBtn, isHov ? C.accent : C.textSoft, bx, y, bw, FOOT_H, FLAGS_BTN);
+
+    const sum = playlistSummary();
+    const texts = [[sum.releases, sum.tracks, sum.time], [sum.releases, sum.time], [sum.time]].map(function (parts) {
+        return parts.filter(Boolean).join("  \u00B7  ");
+    });
+    const room = bx - 12 - left;
+    for (let i = 0; i < texts.length; i++) {
+        const tw = measureTextWidth(gr, texts[i], fontRelMeta) + 2;
+        if (!texts[i] || tw > room) continue;
+        gr.GdiDrawText(texts[i], fontRelMeta, C.textDim, bx - 12 - tw, y, tw, FOOT_H, FLAGS_RIGHT);
+        break;
+    }
+}
+
+/**
+ * Shows or hides the tracks of every release of the shown playlist. The release at the top of the view stays there.
+ * @param {boolean} open
+ */
+function setAllExpanded(open) {
+    const top = buildRows()[state.scrollOffset];
+    state.queue.forEach(function (q) { q.expanded = open; });
+    if (!open && state.selList.some(function (s) { return s.idx !== null; })) clearRowSelection(); // no hidden tracks in the selection
+    const rows = buildRows();
+    for (let i = 0; top && i < rows.length; i++) {
+        if (rows[i].type === "head" && rows[i].entry === top.entry) state.scrollOffset = i;
+    }
+    clampScrollOffset(rows);
+    state.hoveredTarget = null;
+    window.Repaint();
+}
+
+/**
  * Menu of all the playlists, when their buttons do not all fit.
  * @param {number} x
  * @param {number} y
@@ -7794,6 +7875,8 @@ function on_paint(gr) {
                     fx += rw + 8;
                 }
             }
+
+            if (state.tab === "playlist") drawPlaylistSummary(gr, fx, ww - pad, fy, hoveredKey);
 
             goBtnRect.x = ww - pad - goBtnRect.w;
             goBtnRect.y = fy;
@@ -8503,14 +8586,18 @@ function playlistCommonAction(id) {
     else if (id === 91) clearQueue();
     else if (id === 92) renameList();
     else if (id === 93) deleteList();
+    else if (id === 94 || id === 95) setAllExpanded(id === 95);
 }
 
 /**
- * The menu items about the playlist itself (ids 92 and 93).
+ * The menu items about the playlist itself (ids 92 to 95).
  * @returns {Object[]}
  */
 function playlistOwnItems() {
     return [
+        { separator: true },
+        { id: 94, text: "Fold all", disabled: !state.queue.some(function (q) { return q.expanded; }) },
+        { id: 95, text: "Unfold all", disabled: state.queue.every(function (q) { return q.expanded; }) },
         { separator: true },
         { id: 92, text: "Rename playlist..." },
         { id: 93, text: "Delete playlist", disabled: state.lists.length < 2 }
