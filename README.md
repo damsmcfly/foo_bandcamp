@@ -10,7 +10,7 @@ tags (so scrobbling works), and save the ones you like offline to play them with
 
 <p align="center">
   <a href="docs/images/01.png"><img src="docs/images/01.png" width="400" alt="Artist / label tab: a label's releases as a grid of covers with an A–Z index"></a>
-  <a href="docs/images/02.png"><img src="docs/images/02.png" width="400" alt="Playlist tab: releases with their tracklists and Save offline buttons"></a>
+  <a href="docs/images/02.png"><img src="docs/images/02.png" width="400" alt="Playlist tab: several playlists, releases with their date, label, Bandcamp link and download icon, and an open tracklist"></a>
   <br>
   <a href="docs/images/03.png"><img src="docs/images/03.png" width="400" alt="Saved releases tab: releases saved on disk, sorted by artist"></a>
   <a href="docs/images/04.png"><img src="docs/images/04.png" width="400" alt="Favorite pages tab: artists and labels with their profile pictures"></a>
