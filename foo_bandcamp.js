@@ -5707,10 +5707,16 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
             completeDetails(rel);
             if (durW > 0) gr.GdiDrawText(releaseDurationText(q), fontRelMeta, C.textDim, rightEdge - durW, ry, durW, rowH, FLAGS_RIGHT);
 
-            // the colour of the icon tells the state, its tooltip has the text: "Save offline" -> "Saving 3/9" -> "Saved"
+            // the colour of the icon tells the state, its tooltip has the text ("Save offline", "Saved"...);
+            // while saving, the progress ("Saving 3/9") is written below the icon instead
             const saveCol = sb.state === "retry" ? C.bad : (sb.state === "saving" ? C.busy : (sb.state === "saved" ? C.good : C.textDim));
             const canClick = sb.state === "save" || sb.state === "retry";
             drawIcon(gr, "download", saveRect.x + 3, saveRect.y + 3, btnH - 6, isSaveHov && canClick ? C.textStrong : saveCol);
+            if (sb.state === "saving") {
+                const progW = measureTextWidth(gr, sb.text, fontNotice) + 2;
+                const progX = Math.min(saveRect.x + Math.floor((btnH - progW) / 2), rightEdge - progW);
+                gr.GdiDrawText(sb.text, fontNotice, saveCol, progX, saveRect.y + btnH, progW, 16, FLAGS_BTN);
+            }
             drawIcon(gr, "bandcamp", bcRect.x + 3, bcRect.y + 3, btnH - 6, hoveredKey === bcKey ? C.accent : C.textDim);
 
             // expand / collapse arrow, then the title, the artist, and the date and label below each other
@@ -5732,7 +5738,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
             }
             if (cut) addTip({ x: textX, y: ry, w: textW, h: rowH }, lines.map(function (l) { return l.text; }));
             addTip(bcRect, ["Open on Bandcamp"]);
-            addTip(saveRect, [sb.text]);
+            if (sb.state !== "saving") addTip(saveRect, [sb.text]);
             continue;
         }
 
