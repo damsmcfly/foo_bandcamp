@@ -138,11 +138,13 @@ let state = {
     queue: [],            // entries of the Playlist tab: { rel, expanded, order, custom, savedOrder }
     sel: null,            // anchor of the playlist selection (last row clicked without Shift): { entry, idx } (idx null = the release row)
     selList: [],          // selected rows of the playlist (Ctrl / Shift click select several): [{ entry, idx }]
+    selCaret: null,       // row reached last with the keyboard or the mouse: Up / Down start from it
     urlHistory: [],       // last pages loaded successfully, newest first: [{ url, title }] (at most URL_HISTORY_MAX)
     histOpen: false,      // the history list is unrolled above the URL box (while the box has focus)
     histHover: -1,        // history row picked with the Up / Down keys, -1 = none
     dragCand: null,       // mouse button pressed on a row: a drag may start
     drag: null,           // drag in progress: { src, before }
+    sbDrag: null,         // the thumb of the scrollbar is being dragged: { grab (from its top to the mouse), y }
     lastPlayingEntry: null, // playlist entry that was playing at the last auto collapse / expand
     gridScroll: 0,        // first visible row of the grid
     loadingPage: false,
@@ -238,6 +240,150 @@ function showStatusNotice(text) {
         noticeTimer = null;
         window.Repaint();
     }, 2200);
+    window.Repaint();
+}
+
+// ===================== Undo =====================
+// Removing something takes effect at once, but can be taken back for UNDO_MS: the bar at the bottom of the panel (or
+// Ctrl+Z) undoes the last removal, then the one before. What cannot be taken back (deleting the files of a saved
+// release) is only done when that time is over.
+
+const UNDO_MS = 10000;
+let undoOps = []; // removals that can still be undone, oldest first: { text, undo(), commit() or null, timer }
+let lastUndoTime = 0;
+
+/**
+ * Offers to undo what was just done.
+ * @param {string} text - what was done, shown in the bar
+ * @param {function()} undo
+ * @param {function()} [commit] - makes it final, once it can no longer be undone
+ */
+function offerUndo(text, undo, commit) {
+    const op = { text: cleanMetaString(text), undo: undo, commit: commit || null, timer: null };
+    op.timer = window.SetTimeout(function () {
+        op.timer = null;
+        finishUndoOp(op);
+    }, UNDO_MS);
+    undoOps.push(op);
+    window.Repaint();
+}
+
+/**
+ * Makes a removal final.
+ * @param {Object} op - element of undoOps
+ */
+function finishUndoOp(op) {
+    undoOps = undoOps.filter(function (o) { return o !== op; });
+    if (op.timer) window.ClearTimeout(op.timer);
+    if (op.commit) op.commit();
+    window.Repaint();
+}
+
+/**
+ * Makes every removal final now (the panel closes, or the save folder changes).
+ */
+function finishAllUndo() {
+    while (undoOps.length > 0) finishUndoOp(undoOps[0]);
+}
+
+/**
+ * Undoes the last removal.
+ * @returns {boolean} false when there is nothing to undo
+ */
+function undoLast() {
+    if (undoOps.length === 0) return false;
+    if (Date.now() - lastUndoTime < 400) return true; // a double click undoes one removal, not two
+    lastUndoTime = Date.now();
+    const op = undoOps.pop();
+    if (op.timer) window.ClearTimeout(op.timer);
+    op.undo();
+    showStatusNotice("Undone");
+    window.Repaint();
+    return true;
+}
+
+/**
+ * Draws the undo bar above the footer while something can be undone. Its hit targets come first, so that a click on
+ * the bar does not reach what is below it.
+ * @param {GdiGraphics} gr
+ * @param {string|null} hoveredKey
+ */
+function drawUndoBar(gr, hoveredKey) {
+    if (undoOps.length === 0) return;
+    const text = undoOps[undoOps.length - 1].text;
+    const h = 34;
+    const btnW = measureTextWidth(gr, "Undo", fontBtn) + 24;
+    const w = Math.min(measureTextWidth(gr, text, fontHistMain) + btnW + 28, window.Width - 20);
+    if (w < btnW + 40) return;
+    const x = Math.floor((window.Width - w) / 2);
+    const y = Math.max(0, window.Height - 10 - FOOT_H - 12 - h);
+    const btn = { x: x + w - btnW - 5, y: y + 5, w: btnW, h: h - 10 };
+    hitTargets.unshift({ rect: btn, type: "undo", key: "undo", label: "Undo" }, { rect: { x: x, y: y, w: w, h: h }, type: "undobar", key: "undobar", label: "" });
+    tipTargets = tipTargets.filter(function (t) { return t.rect.y + t.rect.h <= y || t.rect.y >= y + h; });
+    gr.FillSolidRect(x, y, w, h, mixColour(C.bg, C.text, 0.16));
+    gr.DrawRect(x, y, w, h, 1, C.border3);
+    gr.GdiDrawText(text, fontHistMain, C.textStrong, x + 12, y, btn.x - x - 20, h, FLAGS_LEFT_ELLIPSIS);
+    const isHov = hoveredKey === "undo";
+    gr.FillSolidRect(btn.x, btn.y, btn.w, btn.h, isHov ? C.accent : C.linkHover);
+    gr.GdiDrawText("Undo", fontBtn, isHov ? C.onAccent : C.accent, btn.x, btn.y, btn.w, btn.h, FLAGS_BTN);
+}
+
+// ===================== Scrollbar =====================
+// The grids and the playlist scroll by whole rows; the one drawn last describes its scrollbar here for the mouse.
+let scrollBar = null; // { x, y, w, h, thumbY, thumbH, above(idx) (height of the rows before idx), max, set(idx) }
+
+/**
+ * Draws the scrollbar of the current list and registers it for dragging.
+ * @param {GdiGraphics} gr
+ * @param {{x: number, y: number, w: number, h: number}} rect
+ * @param {number} viewH - height of the rows shown
+ * @param {number} totalH - height of all the rows
+ * @param {number} offset - first row shown
+ * @param {number} max - highest offset
+ * @param {function(number): number} above - height of the rows before a row
+ * @param {function(number)} set - scrolls to a row
+ * @param {string|null} hoveredKey
+ */
+function drawScrollBar(gr, rect, viewH, totalH, offset, max, above, set, hoveredKey) {
+    const thumbH = Math.min(rect.h, Math.max(24, Math.round(rect.h * Math.min(1, viewH / totalH))));
+    const maxPx = above(max);
+    let thumbY = rect.y + Math.round((rect.h - thumbH) * (maxPx > 0 ? above(offset) / maxPx : 0));
+    if (state.sbDrag) thumbY = Math.max(rect.y, Math.min(rect.y + rect.h - thumbH, state.sbDrag.y - state.sbDrag.grab)); // follows the mouse, not the rows
+    scrollBar = { x: rect.x, y: rect.y, w: rect.w, h: rect.h, thumbY: thumbY, thumbH: thumbH, above: above, max: max, set: set };
+    hitTargets.unshift({ rect: { x: rect.x - 3, y: rect.y, w: rect.w + 6, h: rect.h }, type: "scrollbar", key: "scrollbar", label: "" });
+    gr.FillSolidRect(rect.x, rect.y, rect.w, rect.h, C.ctrlBg2);
+    gr.FillSolidRect(rect.x + 1, thumbY, rect.w - 2, thumbH, state.sbDrag ? C.accent : (hoveredKey === "scrollbar" ? C.textDim : C.thumb));
+}
+
+/**
+ * Mouse button pressed on the scrollbar: grabs its thumb (a press beside the thumb first moves it there).
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean} false when the mouse is not on the scrollbar
+ */
+function scrollBarDown(x, y) {
+    const hit = findHitTarget(x, y);
+    if (!scrollBar || !hit || hit.type !== "scrollbar") return false;
+    const onThumb = y >= scrollBar.thumbY && y <= scrollBar.thumbY + scrollBar.thumbH;
+    state.sbDrag = { grab: onThumb ? y - scrollBar.thumbY : Math.floor(scrollBar.thumbH / 2), y: y };
+    if (!onThumb) scrollBarDragTo(y);
+    window.Repaint();
+    return true;
+}
+
+/**
+ * Scrolls to the row nearest to the position of the thumb being dragged.
+ * @param {number} y
+ */
+function scrollBarDragTo(y) {
+    const b = scrollBar;
+    if (!b) return;
+    state.sbDrag.y = y;
+    const room = b.h - b.thumbH;
+    const px = room > 0 ? Math.max(0, Math.min(1, (y - state.sbDrag.grab - b.y) / room)) * b.above(b.max) : 0;
+    let i = 0;
+    while (i < b.max && Math.abs(b.above(i + 1) - px) <= Math.abs(b.above(i) - px)) i++;
+    b.set(i);
     window.Repaint();
 }
 
@@ -2437,6 +2583,7 @@ function isRowSelected(q, idx) {
 function selectRowOnly(q, idx) {
     state.sel = { entry: q, idx: idx };
     state.selList = [state.sel];
+    state.selCaret = state.sel;
 }
 
 /**
@@ -2451,6 +2598,7 @@ function toggleRowSelection(q, idx) {
         state.selList.push({ entry: q, idx: idx });
     }
     state.sel = { entry: q, idx: idx };
+    state.selCaret = state.sel;
 }
 
 /**
@@ -2476,6 +2624,7 @@ function selectRowRange(q, idx, add) {
         selectRowOnly(q, idx);
         return;
     }
+    state.selCaret = { entry: q, idx: idx };
     const list = add ? state.selList.slice() : [];
     for (let k = Math.min(from, to); k <= Math.max(from, to); k++) {
         const ri = rows[k].type === "head" ? null : rows[k].idx;
@@ -2494,6 +2643,30 @@ function selectRowRange(q, idx, add) {
 function clearRowSelection() {
     state.sel = null;
     state.selList = [];
+    state.selCaret = null;
+}
+
+/**
+ * Remembers the playlist before something is removed from it.
+ * @returns {function()} puts the removed releases and tracks back (what was added since then stays, at the end)
+ */
+function playlistRestorer() {
+    const queue = state.queue.slice();
+    const orders = queue.map(function (q) { return { order: q.order ? q.order.slice() : null, custom: q.custom }; });
+    return function () {
+        const added = state.queue.filter(function (q) { return queue.indexOf(q) < 0; });
+        state.queue = queue.concat(added);
+        for (let i = 0; i < queue.length; i++) {
+            const o = orders[i];
+            if (!o.order || !queue[i].order || o.order.length === queue[i].order.length) continue; // no track was removed
+            queue[i].order = o.order;
+            queue[i].custom = o.custom;
+        }
+        saveQueue();
+        clampScrollOffset();
+        resetUpcoming();
+        window.Repaint();
+    };
 }
 
 /**
@@ -2515,6 +2688,7 @@ function removeSelectedRows() {
         clearRowSelection();
         return;
     }
+    const restore = playlistRestorer();
     const gone = []; // entries removed completely
     for (let i = 0; i < sel.length; i++) {
         if (sel[i].idx === null && gone.indexOf(sel[i].entry) < 0) gone.push(sel[i].entry);
@@ -2540,17 +2714,19 @@ function removeSelectedRows() {
     const parts = [];
     if (gone.length > 0) parts.push(gone.length + " release" + (gone.length === 1 ? "" : "s"));
     if (nTracks > 0) parts.push(nTracks + " track" + (nTracks === 1 ? "" : "s"));
-    showStatusNotice("Removed from playlist: " + parts.join(" and "));
+    offerUndo("Removed from playlist: " + parts.join(" and "), restore);
     window.Repaint();
 }
 
 /**
  * Removes a release from the playlist.
  * @param {Object} q - playlist entry
+ * @param {function()} [restore] - from playlistRestorer(), when its last track was already taken out
  */
-function removeEntry(q) {
+function removeEntry(q, restore) {
     const i = state.queue.indexOf(q);
     if (i < 0) return;
+    restore = restore || playlistRestorer();
     state.queue.splice(i, 1);
     if (state.sel && state.sel.entry === q) state.sel = null;
     state.selList = state.selList.filter(function (s) { return s.entry !== q; });
@@ -2558,7 +2734,7 @@ function removeEntry(q) {
     saveQueue();
     clampScrollOffset();
     resetUpcoming();
-    showStatusNotice("Removed from playlist: " + q.rel.title);
+    offerUndo("Removed from playlist: " + q.rel.title, restore);
     window.Repaint();
 }
 
@@ -2573,10 +2749,11 @@ function removeTrack(q, idx) {
     const pos = ord.indexOf(idx);
     if (pos < 0) return;
     const title = q.rel.info.tracks[idx].title;
+    const restore = playlistRestorer();
     ord.splice(pos, 1);
     q.custom = true;
     if (ord.length === 0) {
-        removeEntry(q);
+        removeEntry(q, restore);
         return;
     }
     if (state.sel && state.sel.entry === q && state.sel.idx === idx) state.sel = null;
@@ -2584,7 +2761,7 @@ function removeTrack(q, idx) {
     saveQueue();
     clampScrollOffset();
     resetUpcoming();
-    showStatusNotice("Removed from playlist: " + title);
+    offerUndo("Removed from playlist: " + title, restore);
     window.Repaint();
 }
 
@@ -2592,13 +2769,15 @@ function removeTrack(q, idx) {
  * Empties the playlist.
  */
 function clearQueue() {
+    if (state.queue.length === 0) return;
+    const restore = playlistRestorer();
     state.queue = [];
     clearRowSelection();
     state.lastPlayingEntry = null;
     state.scrollOffset = 0;
     saveQueue();
     resetUpcoming();
-    showStatusNotice("Playlist emptied");
+    offerUndo("Playlist emptied", restore);
     window.Repaint();
 }
 
@@ -2735,6 +2914,7 @@ function changeSaveDirectory(path) {
         return false;
     }
 
+    finishAllUndo();                   // removals from the old folder
     purgeTempFiles();                  // temporary downloads of the old folder
     if (!fb.IsPlaying) cleanupTracks(); // and anything left in its tracks folder, plus the Bandcamp playlist
     libQueue = [];
@@ -2838,11 +3018,17 @@ function toggleFavorite() {
  * @param {Object[]} list
  */
 function removeFavorites(list) {
+    const before = state.favorites;
     state.favorites = state.favorites.filter(function (f) { return list.indexOf(f) < 0; });
     state.gridSelList = state.gridSelList.filter(function (f) { return list.indexOf(f) < 0; });
     state.hoveredTarget = null;
     saveFavorites();
-    showStatusNotice("Removed from favorites: " + (list.length === 1 ? list[0].title : list.length + " pages"));
+    offerUndo("Removed from favorites: " + (list.length === 1 ? list[0].title : list.length + " pages"), function () {
+        const added = state.favorites.filter(function (f) { return before.indexOf(f) < 0; });
+        const urls = added.map(function (f) { return f.url; }); // a page that was added again since then is not doubled
+        state.favorites = before.filter(function (f) { return urls.indexOf(f.url) < 0; }).concat(added);
+        saveFavorites();
+    });
 }
 
 /**
@@ -3643,9 +3829,11 @@ function retrySave(rel) {
  * @param {Object} rel
  */
 function startSaving(rel) {
-    if (!isSaved(rel)) return; // removed from the library in the meantime
+    if (!isSaved(rel) || !rel.info || !rel.save || rel.save.started) return; // removed from the library in the meantime, or begun already
+    rel.save.started = true;
     const tracks = rel.info.tracks;
     if (!rel.layout) rel.layout = computeLayout(rel);
+    keepLibraryFiles(rel);
     ensureDir(rel.layout.dir);
     if (rel.info.artUrl) { // folder artwork, shown by foobar2000 and file managers
         const coverPath = rel.layout.dir + "cover.jpg";
@@ -3674,7 +3862,10 @@ function startSaving(rel) {
 function pumpSaveJobs() {
     while (saveActive < SAVE_PARALLEL && saveJobs.length > 0) {
         const job = saveJobs.shift();
-        if (!isSaved(job.rel)) continue;
+        if (!isSaved(job.rel)) {
+            parkSaveJob(job);
+            continue;
+        }
         saveActive++;
         saveDownloads[job.path.toLowerCase()] = job;
         utils.DownloadFileAsync(job.url, job.path);
@@ -3708,6 +3899,7 @@ function finishSaveJob(job, success) {
     const rel = job.rel;
     if (!isSaved(rel)) { // removed from the library while downloading: do not leave the file behind
         try { utils.RemovePath(job.path); } catch (e) {}
+        parkSaveJob(job);
     } else if (success) {
         keepTagTasks[fb.AddLocationsAsync([job.path])] = { rel: rel, idx: job.idx };
         if (rel.failed) delete rel.failed[job.idx];
@@ -3716,7 +3908,7 @@ function finishSaveJob(job, success) {
         try { utils.RemovePath(job.path); } catch (e) {}
         job.retried = true;
         refreshStreams(rel, function () {
-            job.url = rel.info.tracks[job.idx].file || job.url;
+            job.url = (rel.info && rel.info.tracks[job.idx].file) || job.url;
             saveJobs.unshift(job);
             pumpSaveJobs();
         }, true);
@@ -3734,35 +3926,95 @@ function finishSaveJob(job, success) {
 }
 
 /**
- * Removes a release from the local library: its files (tracks and cover.jpg that this panel saved) are deleted,
- * the one that is playing right now as soon as it stops, and the release can be saved again.
+ * Removes releases from the local library. Their files are deleted once the removal can no longer be undone (a file
+ * that is playing: later still).
+ * @param {Object[]} rels
+ */
+function removeFromLibrary(rels) {
+    const removed = [];
+    rels.forEach(function (rel) {
+        const i = state.library.indexOf(rel);
+        if (i < 0) return;
+        state.library.splice(i, 1);
+        const rec = { rel: rel, layout: rel.layout || computeLayout(rel, DEFAULT_NAMING), info: rel.info, save: rel.save || null, jobs: [] };
+        saveJobs = saveJobs.filter(function (j) { // tracks that were still waiting to be downloaded
+            if (j.rel === rel) rec.jobs.push(j);
+            return j.rel !== rel;
+        });
+        removed.push(rec);
+        libraryRemovals.push(rec);
+        rel.layout = null;
+        rel.save = null;
+        if (!rel.info.tracks.some(function (t) { return !!t.file; })) {
+            // this object only knew the local files (loaded from the library file): its stream URLs come from
+            // Bandcamp again, so it stays playable from the playlist
+            rel.info = null;
+            rel.error = "";
+            fetchRelease(rel);
+        }
+    });
+    if (removed.length === 0) return;
+    libraryViewCache.sig = "";
+    saveLibrary();
+    const forget = function () {
+        libraryRemovals = libraryRemovals.filter(function (r) { return removed.indexOf(r) < 0; });
+    };
+    offerUndo("Removed from saved releases: " + (removed.length === 1 ? removed[0].rel.title : removed.length + " releases"), function () {
+        forget();
+        removed.forEach(restoreToLibrary);
+        sortLibrary();
+        saveLibrary();
+        pumpSaveJobs();
+    }, function () {
+        forget();
+        removed.forEach(function (rec) {
+            purgeList = purgeList.concat(rec.layout.paths, [rec.layout.dir + "cover.jpg"]);
+            purgeDirs.push(rec.layout.dir);
+        });
+        state.library.forEach(keepLibraryFiles); // a release that was saved again in the meantime keeps its files
+        sweepPurgeList();
+    });
+    window.Repaint();
+}
+
+let libraryRemovals = []; // releases removed from the library whose files are still there (undo)
+
+/**
+ * Puts a removed release back in the library, with its files and the downloads that were not finished.
+ * @param {{rel: Object, layout: Object, info: Object, save: Object|null, jobs: Object[]}} rec
+ */
+function restoreToLibrary(rec) {
+    const rel = rec.rel;
+    if (isSaved(rel)) return; // saved again in the meantime
+    rel.layout = rec.layout;
+    rel.info = rel.info || rec.info;
+    rel.error = "";
+    rel.save = rec.save;
+    state.library.push(rel);
+    if (!rel.save || rel.save.finished) return;
+    if (rel.save.started) saveJobs = saveJobs.concat(rec.jobs);
+    else refreshStreams(rel, function () { startSaving(rel); }); // it was removed before its downloads began
+}
+
+/**
+ * A download of a release that was removed from the library: kept for the case that the removal is undone.
+ * @param {Object} job - element of saveJobs
+ */
+function parkSaveJob(job) {
+    libraryRemovals.forEach(function (rec) {
+        if (rec.rel === job.rel && rec.jobs.indexOf(job) < 0) rec.jobs.push(job);
+    });
+}
+
+/**
+ * Takes the files of a saved release off the list of files to delete.
  * @param {Object} rel
  */
-function removeFromLibrary(rel) {
-    const i = state.library.indexOf(rel);
-    if (i < 0) return;
-    state.library.splice(i, 1);
-    libraryViewCache.sig = "";
-    saveJobs = saveJobs.filter(function (j) { return j.rel !== rel; });
-    const lay = rel.layout || computeLayout(rel, DEFAULT_NAMING);
-    for (let k = 0; k < lay.paths.length; k++) purgeList.push(lay.paths[k]);
-    purgeList.push(lay.dir + "cover.jpg");
-    purgeDirs.push(lay.dir);
-    rel.layout = null;
-    if (!rel.info.tracks.some(function (t) { return !!t.file; })) {
-        // this object only knew the local files (loaded from the library file): its stream URLs come from
-        // Bandcamp again, so it stays playable from the playlist
-        rel.info = null;
-        rel.error = "";
-        rel.save = null;
-        fetchRelease(rel);
-    } else {
-        rel.save = null;
-    }
-    saveLibrary();
-    sweepPurgeList();
-    showStatusNotice("Removed from saved releases: " + rel.title);
-    window.Repaint();
+function keepLibraryFiles(rel) {
+    if (purgeList.length === 0 || !rel.layout) return;
+    const keep = {};
+    rel.layout.paths.concat([rel.layout.dir + "cover.jpg"]).forEach(function (p) { keep[pathKey(p)] = true; });
+    purgeList = purgeList.filter(function (p) { return !keep[pathKey(p)]; });
 }
 
 /**
@@ -5392,6 +5644,15 @@ function on_mouse_move(x, y, mask) {
         urlDragTo(x);
         return;
     }
+    if (state.sbDrag) {
+        if (mask !== undefined && !(mask & 1)) { // the button was released outside the panel
+            state.sbDrag = null;
+            window.Repaint();
+        } else {
+            scrollBarDragTo(y);
+            return;
+        }
+    }
     if (state.dragCand && state.tab === "playlist") {
         if (mask !== undefined && !(mask & 1)) { // the button was released outside the panel
             state.dragCand = null;
@@ -5458,6 +5719,11 @@ function on_mouse_lbtn_up(x, y, mask) {
     }
     if (state.urlDragging) { // end of a drag selection started in the URL box
         state.urlDragging = false;
+        return;
+    }
+    if (state.sbDrag) { // end of a drag of the scrollbar
+        state.sbDrag = null;
+        window.Repaint();
         return;
     }
     state.dragCand = null;
@@ -5552,6 +5818,10 @@ function on_mouse_lbtn_up(x, y, mask) {
     }
 
     const hit = findHitTarget(x, y);
+    if (hit && (hit.type === "undo" || hit.type === "undobar")) {
+        if (hit.type === "undo") undoLast();
+        return;
+    }
     // a click in a grid beside the releases (empty space, header image, section bars) clears the highlight
     if (state.gridSelList.length > 0 && isGridTab() && pointInRect(x, y, listRect) &&
         (!hit || (hit.type !== "tile" && hit.type !== "tileremove" && hit.type !== "index"))) {
@@ -5583,7 +5853,7 @@ function on_mouse_lbtn_up(x, y, mask) {
         jumpToSection(hit.section);
     } else if (hit.type === "tileremove") {
         if (state.tab === "fav") removeFavorites([hit.rel]);
-        else removeFromLibrary(hit.rel);
+        else removeFromLibrary([hit.rel]);
     } else if (hit.type === "bandcamp") {
         openReleasePage(hit.rel);
     } else if (hit.type === "save") {
@@ -5631,7 +5901,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
     if (endIdx === startIdx) return;
 
     const hasScrollbar = startIdx > 0 || endIdx < rows.length;
-    const sbW = hasScrollbar ? 6 : 0;
+    const sbW = hasScrollbar ? 8 : 0;
     const contentW = hasScrollbar ? Math.max(40, listW - sbW - 4) : listW;
     const dragSrc = state.drag ? state.drag.src : null;
     const playingEntry = state.playing ? liveEntry(state.playing.rel, state.playing.entry) : null;
@@ -5836,15 +6106,10 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
     }
 
     if (hasScrollbar) {
-        const trackH = availH;
-        const sbX = pad + listW - sbW;
-        gr.FillSolidRect(sbX, listY, sbW, trackH, C.ctrlBg2);
-
-        const thumbH = Math.max(18, Math.round(trackH * viewH / rowsHeight(rows, 0, rows.length)));
-        const currentMaxOff = getMaxScrollOffset(rows);
-        const scrollFrac = currentMaxOff > 0 ? (rowsHeight(rows, 0, startIdx) / rowsHeight(rows, 0, currentMaxOff)) : 0;
-        const thumbY = listY + Math.round((trackH - thumbH) * scrollFrac);
-        gr.FillSolidRect(sbX + 1, thumbY, sbW - 2, thumbH, C.thumb);
+        drawScrollBar(gr, { x: pad + listW - sbW, y: listY, w: sbW, h: availH }, viewH, rowsHeight(rows, 0, rows.length),
+            startIdx, getMaxScrollOffset(rows),
+            function (idx) { return rowsHeight(rows, 0, idx); },
+            function (idx) { state.scrollOffset = idx; }, hoveredKey);
     }
 }
 
@@ -6057,7 +6322,7 @@ function drawSectionedGrid(gr, pad, listY, listW, availH, hoveredKey, cfg) {
     const showArtist = cfg.isLib || state.pageKind === "label" || state.multiArtist;
     const textH = showArtist ? 34 : 18;
     const headRowH = 28; // section header bar (24) + gap
-    const sbW = 6;
+    const sbW = 8;
     const banner = (cfg.banner && cfg.banner.Width > 0 && cfg.banner.Height > 0) ? cfg.banner : null;
 
     let indexW = 0;
@@ -6149,17 +6414,12 @@ function drawSectionedGrid(gr, pad, listY, listW, availH, hoveredKey, cfg) {
 
     // scrollbar (by the height of the rows above the first visible one)
     if (needsSb) {
-        const sbX = pad + L.w + 4;
-        gr.FillSolidRect(sbX, listY, sbW, availH, C.ctrlBg2);
-        const thumbH = Math.max(18, Math.round(availH * Math.min(1, availH / L.total)));
         const above = function (idx) {
-            let s = 0;
-            for (let k = 0; k < idx; k++) s += L.rows[k].h;
-            return s;
+            let sum = 0;
+            for (let k = 0; k < idx; k++) sum += L.rows[k].h;
+            return sum;
         };
-        const maxOff = above(L.maxScroll);
-        const frac = maxOff > 0 ? (above(scroll) / maxOff) : 0;
-        gr.FillSolidRect(sbX + 1, listY + Math.round((availH - thumbH) * frac), sbW - 2, thumbH, C.thumb);
+        drawScrollBar(gr, { x: pad + L.w + 4, y: listY, w: sbW, h: availH }, availH, L.total, scroll, L.maxScroll, above, setGridScroll, hoveredKey);
     }
 
     // index of the sections on the right
@@ -6262,7 +6522,8 @@ function helpLines() {
             "Double-click a track to play it",
             "Drag a release or a track to reorder",
             "Ctrl / Shift + click to select several rows",
-            "Press Delete to remove the selected rows",
+            "Up / Down to move, Enter to play, Space to show or hide tracks",
+            "Delete to remove the selected rows, Ctrl + Z to undo",
             "Right-click for more options, such as Empty playlist"
         ];
     }
@@ -6481,6 +6742,7 @@ function on_paint(gr) {
     openFolderRect.visible = false;
     settingsBtnRect.visible = false;
     gridInfo = null;
+    scrollBar = null;
     tabRects = [];
     linkBtnRect.visible = false;
     favBtnRect.visible = false;
@@ -6860,6 +7122,8 @@ function on_paint(gr) {
 
     }
 
+    drawUndoBar(gr, hoveredKey);
+
     // the history of the URL box, over everything else, then the tooltip
     drawUrlHistory(gr, hoveredKey);
     drawTip(gr);
@@ -6979,6 +7243,7 @@ function on_mouse_lbtn_down(x, y, mask) {
         state.histOpen = false;
         window.Repaint();
     }
+    if (scrollBarDown(x, y)) return;
     if (state.tab !== "playlist") return;
     const hit = findHitTarget(x, y);
     if (hit && (hit.type === "head" || hit.type === "track")) {
@@ -7008,7 +7273,100 @@ function deleteSelection() {
 }
 
 /**
- * Keys: editing in the URL box; Delete removes the selected row of the playlist; Esc cancels a drag.
+ * Scrolls the playlist just enough to show a row.
+ * @param {Object[]} rows - from buildRows()
+ * @param {number} i
+ */
+function showRow(rows, i) {
+    if (i < state.scrollOffset) state.scrollOffset = i;
+    while (state.scrollOffset < i && rowsHeight(rows, state.scrollOffset, i + 1) > listRect.h) state.scrollOffset++;
+}
+
+/**
+ * Keys of the playlist: Up / Down, Page up / down, Home and End move the selection (with Shift they extend it), Enter
+ * plays the row, Space shows or hides the tracks of its release, Right / Left show / hide them.
+ * @param {number} vkey
+ * @returns {boolean} true when the key was used
+ */
+function playlistKeyDown(vkey) {
+    const isMove = vkey >= 33 && vkey <= 36 || vkey === 38 || vkey === 40;
+    if (!isMove && vkey !== 13 && vkey !== 32 && vkey !== 37 && vkey !== 39) return false;
+    if (state.queue.length === 0 || utils.IsKeyPressed(0x11) || utils.IsKeyPressed(0x12)) return false; // Ctrl / Alt: foobar2000 shortcuts
+    const rows = buildRows();
+    const isRow = function (i) { return rows[i].type !== "note"; };
+    const cur = state.selList.length > 0 ? state.selCaret : null;
+    let at = -1; // the current row; the row of its release when the track is hidden
+    for (let i = 0; cur && i < rows.length; i++) {
+        if (rows[i].entry !== cur.entry) continue;
+        if (rows[i].type === "head" || rows[i].idx === cur.idx) at = i;
+        if (rows[i].type === "head" ? cur.idx === null : rows[i].idx === cur.idx) break;
+    }
+
+    if (isMove) {
+        const down = vkey === 40 || vkey === 34 || vkey === 35;
+        let to;
+        if (vkey === 36) to = 0;
+        else if (vkey === 35) to = rows.length - 1;
+        else if (at < 0) to = Math.min(state.scrollOffset, rows.length - 1); // nothing selected: the first row shown
+        else if (vkey === 38 || vkey === 40) to = at + (down ? 1 : -1);
+        else { // a page
+            to = at;
+            let h = 0;
+            while (to + (down ? 1 : -1) >= 0 && to + (down ? 1 : -1) < rows.length && h + rowHeight(rows[to]) < listRect.h) {
+                h += rowHeight(rows[to]);
+                to += down ? 1 : -1;
+            }
+        }
+        while (to >= 0 && to < rows.length && !isRow(to)) to += down && vkey !== 35 ? 1 : -1;
+        if (to < 0 || to >= rows.length) return true; // already at the end
+        const idx = rows[to].type === "track" ? rows[to].idx : null;
+        if (utils.IsKeyPressed(0x10) && at >= 0) selectRowRange(rows[to].entry, idx, false);
+        else selectRowOnly(rows[to].entry, idx);
+        showRow(rows, to);
+        window.Repaint();
+        return true;
+    }
+
+    if (at < 0) return false;
+    const row = rows[at];
+    const q = row.entry;
+    if (vkey === 13) {
+        if (row.type === "track") playTrack(q.rel, row.idx, q);
+        else playRelease(q.rel, q);
+    } else {
+        const open = vkey === 32 ? !q.expanded : vkey === 39;
+        if (vkey === 37 && row.type === "track") selectRowOnly(q, null); // Left on a track: to its release, once more hides the tracks
+        else setExpanded(q, open);
+        const after = buildRows();
+        for (let i = 0; i < after.length; i++) {
+            if (after[i].type === "head" && after[i].entry === q && !(row.type === "track" && q.expanded && vkey !== 37)) showRow(after, i);
+        }
+        window.Repaint();
+    }
+    return true;
+}
+
+/**
+ * Removes the selected rows with the keyboard and selects the row that takes their place.
+ */
+function deleteSelectionByKey() {
+    const rows = buildRows();
+    let first = -1;
+    for (let i = 0; i < rows.length && first < 0; i++) {
+        if (rows[i].type !== "note" && isRowSelected(rows[i].entry, rows[i].type === "track" ? rows[i].idx : null)) first = i;
+    }
+    deleteSelection();
+    const after = buildRows();
+    let i = Math.min(first, after.length - 1);
+    while (i > 0 && after[i].type === "note") i--;
+    if (first < 0 || i < 0) return;
+    selectRowOnly(after[i].entry, after[i].type === "track" ? after[i].idx : null);
+    showRow(after, i);
+    window.Repaint();
+}
+
+/**
+ * Keys: editing in the URL box; Ctrl+Z undoes the last removal; the keys of the playlist (playlistKeyDown); Delete removes the selected row of the playlist; Esc cancels a drag.
  * @param {number} vkey
  * @returns {boolean} true when the key was used
  */
@@ -7016,6 +7374,7 @@ function on_key_down(vkey) {
     hideTip();
     if (state.urlFocused) return urlKeyDown(vkey);
     if (state.filterFocused) return true; // typing goes to the filter box (on_char), not to foobar2000 shortcuts
+    if (vkey === 90 && utils.IsKeyPressed(0x11) && undoLast()) return true; // Ctrl+Z
     if (isGridTab() && !state.drag) {
         if (vkey === 65 && utils.IsKeyPressed(0x11)) { // Ctrl+A: select every release shown
             state.gridSelList = currentGridList().slice();
@@ -7035,7 +7394,7 @@ function on_key_down(vkey) {
         return true;
     }
     if (vkey === 46 && state.tab === "playlist" && state.selList.length > 0) {
-        deleteSelection();
+        deleteSelectionByKey();
         return true;
     }
     if (vkey === 65 && state.tab === "playlist" && utils.IsKeyPressed(0x11) && state.queue.length > 0) { // Ctrl+A
@@ -7048,6 +7407,7 @@ function on_key_down(vkey) {
         window.Repaint();
         return true;
     }
+    if (state.tab === "playlist" && !state.drag) return playlistKeyDown(vkey);
     return false;
 }
 
@@ -7155,6 +7515,23 @@ function applyDrop(d) {
 }
 
 /**
+ * Shows or hides the tracks of a release of the playlist.
+ * @param {Object} q - playlist entry
+ * @param {boolean} open
+ */
+function setExpanded(q, open) {
+    if (!!q.expanded === open) return;
+    q.expanded = open;
+    if (open) {
+        selectRelease(q.rel); // the header shows the release that was opened
+    } else if (state.selList.some(function (s) { return s.entry === q && s.idx !== null; })) {
+        selectRowOnly(q, null); // selected tracks must not stay selected (and be deleted) while they are hidden
+    }
+    clampScrollOffset();
+    window.Repaint();
+}
+
+/**
  * Double click: in the URL box it selects a word, on a track of the playlist it starts playing it, on a release of the
  * playlist it shows or hides its tracks.
  * @param {number} x
@@ -7172,10 +7549,9 @@ function on_mouse_lbtn_dblclk(x, y, mask) {
     } else if (hit && hit.type === "head") { // a release of the playlist: show / hide its tracks
         const mk = modifierKeys(mask);
         if (mk.shift || mk.ctrl) return; // these only change the selection
-        hit.entry.expanded = !hit.entry.expanded;
-        if (hit.entry.expanded) selectRelease(hit.entry.rel); // the header shows the release that was opened
-        clampScrollOffset();
-        window.Repaint();
+        setExpanded(hit.entry, !hit.entry.expanded);
+    } else {
+        scrollBarDown(x, y); // the second press of two quick ones can start a drag too
     }
 }
 
@@ -7401,6 +7777,22 @@ function playlistCommonAction(id) {
 }
 
 /**
+ * Shows the releases of the artist / label page that a release belongs to.
+ * @param {Object} rel
+ */
+function showPageOf(rel) {
+    const m = rel.url.match(/^https?:\/\/[^\/?#]+/i);
+    if (!m || state.loadingPage) return;
+    clearGridSelection();
+    state.tab = "all";
+    state.hoveredTarget = null;
+    if (state.filterText) setFilterText("");
+    urlSetText(m[0], m[0].length);
+    if (state.baseUrl !== m[0] || state.releases.length === 0) loadBandcamp();
+    window.Repaint();
+}
+
+/**
  * Context menu of a row of the playlist.
  * @param {number} x
  * @param {number} y
@@ -7413,11 +7805,32 @@ function playlistRowMenu(x, y, hit) {
         selectRowOnly(hit.entry, idx);
         window.Repaint();
     }
+    const rel = hit.entry.rel;
+    const host = (rel.url.match(/^https?:\/\/([^\/?#]+)/i) || ["", ""])[1];
     let items;
+    let toSave = []; // releases among several selected rows
     if (state.selList.length > 1) {
-        items = [{ id: 1, text: "Remove " + state.selList.length + " selected items from playlist" }];
+        toSave = state.selList.filter(function (s) { return s.idx === null; }).map(function (s) { return s.entry.rel; })
+            .filter(function (r, i, all) { return all.indexOf(r) === i; });
+        items = [];
+        if (toSave.length > 0) {
+            items.push({
+                id: 10, text: "Save " + toSave.length + " release" + (toSave.length === 1 ? "" : "s") + " offline",
+                disabled: toSave.every(isSaved)
+            }, { separator: true });
+        }
+        items.push({ id: 1, text: "Remove " + state.selList.length + " selected items from playlist" });
     } else if (hit.type === "head") {
-        items = [{ id: 3, text: "Play release" }, { id: 2, text: "Remove from playlist" }];
+        const sb = saveButtonState(rel);
+        items = [
+            { id: 3, text: "Play release" },
+            sb.state === "retry" ? { id: 7, text: "Retry failed tracks" } :
+                { id: 6, text: sb.state === "save" ? "Save release offline" : (sb.state === "saving" ? sb.text : "Saved offline"), disabled: sb.state !== "save" },
+            { separator: true },
+            { id: 8, text: "Open on Bandcamp" }
+        ];
+        if (host) items.push({ id: 9, text: "Show all releases of " + host, disabled: state.loadingPage });
+        items.push({ separator: true }, { id: 2, text: "Remove from playlist" });
     } else {
         items = [{ id: 4, text: "Play track" }, { id: 5, text: "Remove track from playlist" }];
     }
@@ -7429,6 +7842,11 @@ function playlistRowMenu(x, y, hit) {
     else if (id === 3) playRelease(hit.entry.rel, hit.entry);
     else if (id === 4) playTrack(hit.entry.rel, hit.idx, hit.entry);
     else if (id === 5) removeTrack(hit.entry, hit.idx);
+    else if (id === 6) saveToLibrary(rel);
+    else if (id === 7) retrySave(libFind(rel.url));
+    else if (id === 8) openReleasePage(rel);
+    else if (id === 9) showPageOf(rel);
+    else if (id === 10) saveManyToLibrary(toSave);
     else playlistCommonAction(id);
     return true;
 }
@@ -7484,8 +7902,7 @@ function gridTileMenu(x, y, rel) {
         if (sel.length > 1) addManyToQueue(sel);
         else addToQueue(rel);
     } else if (id === 2) {
-        for (let i = 0; i < sel.length; i++) removeFromLibrary(sel[i]);
-        if (sel.length > 1) showStatusNotice("Removed " + sel.length + " releases from saved releases");
+        removeFromLibrary(sel);
         clearGridSelection();
     } else if (id === 3) {
         if (sel.length > 1) saveManyToLibrary(sel);
@@ -7532,6 +7949,7 @@ function gridSpaceMenu(x, y) {
  * foobar callback: the panel is being closed or reloaded. Cancels timers and saves the state.
  */
 function on_script_unload() {
+    finishAllUndo(); // deletes the files of the saved releases that were removed a moment ago
     clearPendingTimer();
     cancelAwait();
     if (noticeTimer) {
