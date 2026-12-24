@@ -8,7 +8,7 @@
 // https://github.com/damsmcfly/foo_bandcamp
 // MIT License, Copyright (c) 2026 damsmcfly.
 //
-// Type an artist's or label's Bandcamp URL, press GO and browse its releases. Add them to the playlist and
+// Search for an artist or label, or type its Bandcamp URL, and browse its releases. Add them to a playlist and
 // double-click a track to play it, save releases offline to play them from your disk without a connection,
 // and keep the pages you like in your favorites.
 
@@ -7438,7 +7438,7 @@ function helpLines() {
         ];
     }
     return [
-        "Type an artist or label address below and press GO",
+        "Type a name below to search Bandcamp, or an address and press GO",
         "Middle-click or right-click a release to add it to the playlist",
         "Ctrl / Shift + click to select several releases",
         "Click the heart to keep this page in your favorites"

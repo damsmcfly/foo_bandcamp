@@ -31,8 +31,8 @@ hr{border:0;border-top:1px solid var(--line);margin:2em 0}
 <h1 id="foo_bandcamp-a-bandcamp-release-browser-for-foobar2000">foo_bandcamp: a Bandcamp release browser for foobar2000</h1>
 <p>A <strong>JSplitter</strong> panel for <strong>foobar2000</strong> that turns an artist's or label's Bandcamp page into a
 browsable, playable and saveable catalogue, without leaving the player.</p>
-<p>Type a Bandcamp URL, press <strong>GO</strong>, and you get every release of that page as a grid of covers. Pick the releases you
-want, build a playlist from them, play them through foobar2000 (with correct tags, so scrobbling works), and save the
+<p>Search for an artist or label, or type its Bandcamp URL and press <strong>GO</strong>, and you get every release of that page as a
+grid of covers. Pick the releases you want, build playlists from them, play them through foobar2000 (with correct tags, so scrobbling works), and save the
 ones you like offline, to play them without a connection.</p>
 <p>The colours follow your foobar2000 colour settings.</p>
 <div class="shots">
@@ -55,21 +55,24 @@ ones you like offline, to play them without a connection.</p>
 <hr />
 <h2 id="features">Features</h2>
 <ul>
+<li><strong>Search all of Bandcamp</strong> from the address box: type a name and pick an artist, label, album or track from the list.</li>
 <li><strong>Load any Bandcamp artist or label page</strong> (<code>name.bandcamp.com</code>, custom domains, or just <code>name</code>) and list all its
   releases, including a single-release artist. The address box remembers the <strong>last 15 pages</strong> loaded.</li>
 <li><strong>Favorites</strong>: one click on the heart keeps an artist or label page in the Favorite pages tab, shown with its profile
-  picture.</li>
+  picture. The pages are checked once a day for <strong>new releases</strong>, shown by a badge, which can be turned into a playlist.</li>
 <li><strong>Header</strong> showing the playing track (or the release you selected): artwork, artist, title, release (click to copy),
   and buttons to the release's <strong>Bandcamp page</strong>, a <strong>Discogs</strong> search and a fuzzy <strong>MusicBrainz</strong> search.</li>
 <li><strong>Four tabs</strong></li>
 <li><strong>Favorite pages</strong>: the artist and label pages you marked with the heart; click one to load its releases.</li>
 <li><strong>The artist or label page you loaded</strong> (the tab has its name): the whole catalogue as a grid, with the page's own header image on top, sorting, letter sections
     and an A–Z index for big catalogues.</li>
-<li><strong>Playlist</strong>: the releases you picked, collapsible, reorderable by drag and drop, with Windows-style multi-select
-    (Ctrl/Shift) and removal.</li>
+<li><strong>Playlist</strong>: the releases you picked, with their date, label and Bandcamp link, collapsible, reorderable by drag and
+    drop, with Windows-style multi-select (Ctrl/Shift), keyboard control and the total playing time. You can keep <strong>several
+    playlists</strong> side by side.</li>
 <li><strong>Saved releases</strong>: releases saved on disk, sorted by name / artist / date, with a letter or year index.</li>
 <li><strong>Filter box and multi-select in the grids</strong>: find releases as you type, select several and send them to the
   playlist or save them offline at once; <em>Play release</em> and <em>Add all releases</em> from the right-click menu.</li>
+<li><strong>Undo</strong>: removals can be taken back for 10 seconds (Undo button or Ctrl+Z).</li>
 <li><strong>Real foobar2000 playback</strong>: tracks are downloaded, tagged (artist, title, album, track number, total tracks, album
   artist) and played as local files, so seeking, Next/Previous, playback order and Last.fm scrobbling behave normally.
   The next track is prepared as soon as a track starts, and playback continues through the playlist. The cover is
@@ -83,7 +86,7 @@ ones you like offline, to play them without a connection.</p>
   size, header height.</li>
 <li><strong>Tooltips</strong> for titles cut short, <strong>follows your foobar2000 colours</strong> (Default UI, and Columns UI as a fallback)
   and updates live.</li>
-<li>Everything you set up (URL history, favorites, playlist, saved releases, settings, resume point) is remembered between sessions.</li>
+<li>Everything you set up (URL history, favorites, playlists, saved releases, settings, resume point) is remembered between sessions.</li>
 </ul>
 <h2 id="requirements">Requirements</h2>
 <table>
@@ -127,7 +130,7 @@ gracefully (see <a href="#troubleshooting-and-limitations">Troubleshooting</a>).
      and footer need some room.</li>
 <li>Right-click the panel → <strong>Configure…</strong> and load the script: open/import <code>foo_bandcamp.js</code>, or paste its
    contents into the editor, then apply/save. (Menu names vary slightly between JSplitter versions.)</li>
-<li>Leave layout editing mode. The panel appears; type a Bandcamp URL and press <strong>GO</strong>.</li>
+<li>Leave layout editing mode. The panel appears; type a name and pick it in the list, or type a Bandcamp URL and press <strong>GO</strong>.</li>
 </ol>
 <p>On first start the panel creates a folder <code>bandcamp-cache</code> inside your foobar2000 profile folder (see
 <a href="#files-and-folders-on-disk">Files and folders on disk</a>). To update the panel later, replace the script in the panel's
@@ -135,14 +138,27 @@ configuration with the new version; your settings and library are kept.</p>
 <h2 id="user-guide">User guide</h2>
 <h3 id="quick-start">Quick start</h3>
 <ol>
-<li>Type or paste an artist/label address in the box at the bottom (e.g. <code>https://ninjatune.bandcamp.com</code>, or just
+<li>Type the name of an artist or label in the box at the bottom and pick it in the list, or type or paste its address (e.g. <code>https://ninjatune.bandcamp.com</code>, or just
    <code>ninjatune</code>) and press <strong>GO</strong> (or Enter).</li>
 <li>In the tab of the page, <em>middle-click</em> a release (or right-click → <strong>Send to Bandcamp playlist</strong>) to add it to the
    playlist.</li>
 <li>Open <strong>Playlist</strong>, double-click a release to expand it, <strong>double-click a track</strong> to play.</li>
-<li>Click <strong>Save offline</strong> on a release you want to keep. It then appears in <strong>Saved releases</strong>.</li>
+<li>Click the <strong>download icon</strong> of a release you want to keep. It then appears in <strong>Saved releases</strong>.</li>
 <li>Click the <strong>heart</strong> in the bottom bar to keep the page in <strong>Favorite pages</strong>.</li>
 </ol>
+<h3 id="searching-bandcamp">Searching Bandcamp</h3>
+<ul>
+<li>Type a name in the address box and pause: a list unrolls above it with matching <strong>artists and labels</strong> (picture, city,
+  genre), then <strong>albums</strong>, then <strong>tracks</strong>.</li>
+<li>Click an artist or label to load its page. Click an album or track to add it to the playlist that is shown in the
+  Playlist tab.</li>
+<li>With the keyboard: Up/Down and Enter. Enter after several words highlights the first result, Enter again uses it. Esc
+  rolls the list up.</li>
+<li>A <strong>single word</strong> followed by Enter (or GO) is still an address: <code>bonobo</code> loads
+  <code>bonobo.bandcamp.com</code>. Pick the artist in the list if that is not the right page.</li>
+<li>The search uses the same request as the search box of Bandcamp's website, which is not a documented service. If it
+  stops working the panel says so, and addresses, the history and everything else work as before.</li>
+</ul>
 <h3 id="loading-a-page">Loading a page</h3>
 <ul>
 <li>
@@ -206,6 +222,13 @@ cropped to a square.</p>
 <li><strong>Click</strong> a page to load it and show its releases. Its name and picture are updated at the same time.</li>
 <li><strong>Remove</strong> it with the red <strong>×</strong>, or right-click → <em>Remove from favorites</em> (Ctrl / Shift + click selects several).</li>
 <li>Right-click → <em>Open Bandcamp page in browser</em>.</li>
+<li><strong>New releases</strong>: each page is read once a day in the background, one page at a time, starting a minute after foobar2000
+  starts. A badge such as <em>2 new</em> marks the pages where releases appeared since you last opened them. The first check of a page only
+  notes what is there. <em>Check for new releases</em> (above the pages) or the right-click menu checks at once;
+  <em>Settings → Check favorites for new releases once a day</em> turns the daily check off.</li>
+<li><strong>Playlist of new releases</strong>: the <em>N new releases</em> button (or right-click a page) adds them to the playlist, makes a new
+  playlist of them, or marks them as seen. Opening a page also marks its new releases as seen; they keep a mark in the
+  grid during that visit.</li>
 <li>The <strong>filter box</strong> finds pages by name or address.</li>
 </ul>
 <h4 id="all-releases">Artist / label page</h4>
@@ -236,7 +259,14 @@ grid width above the releases.</p>
 <li>Titles cut by "…" (tiles, playlist rows, header) show the whole text in a <strong>tooltip</strong> after a short pause.</li>
 </ul>
 <h4 id="playlist">Playlist</h4>
-<p>The releases you picked, in the order you added them. Every release is <strong>collapsed</strong> by default.</p>
+<p>The releases you picked, in the order you added them. Each release shows its cover, title, artist, release date, label
+(when Bandcamp gives one), a link to its Bandcamp page, its playing time and a download icon. Every release is <strong>collapsed</strong> by default.
+The number of releases and tracks and the total playing time are at the bottom right, next to a button that folds or unfolds
+all releases.</p>
+<p><strong>Several playlists.</strong> <em>+ New playlist</em>, above the releases, creates one, and each playlist has a button there. Click a
+button to show that playlist, right-click it to rename or delete it, and drag a release onto it to move the release there.
+<em>Move to</em> (right-click a release) and <em>Send to</em> (right-click a cover in a grid) do the same from the menus. Showing another
+playlist does not stop the music: playback continues in the playlist it started from.</p>
 <table>
 <thead>
 <tr>
@@ -266,24 +296,40 @@ grid width above the releases.</p>
 <td>Remove the selected release or track from the playlist.</td>
 </tr>
 <tr>
+<td><strong>Up / Down</strong>, Page Up / Page Down, Home / End</td>
+<td>Move the selection (with Shift: extend it).</td>
+</tr>
+<tr>
+<td><strong>Enter</strong> / <strong>Space</strong></td>
+<td>Play the selected release or track / show or hide the tracks (also Right and Left).</td>
+</tr>
+<tr>
+<td><strong>Ctrl+Z</strong>, or the <em>Undo</em> button</td>
+<td>Take back the last removal, or move to another playlist, for 10 seconds.</td>
+</tr>
+<tr>
 <td><strong>Shift</strong>+click / <strong>Ctrl</strong>+click</td>
 <td>Select a range of rows / add or take out one row (releases and tracks, as in Windows Explorer). <strong>Ctrl+A</strong> selects every visible row. <strong>Delete</strong> or right-click → <em>Remove N selected items from playlist</em> removes them all.</td>
 </tr>
 <tr>
 <td>Right-click a release</td>
-<td><em>Remove from playlist</em> / <em>Empty playlist</em>.</td>
+<td><em>Play release</em>, <em>Save release offline</em>, <em>Open on Bandcamp</em>, <em>Show all releases of (address)</em>, <em>Move to</em> another playlist, <em>Remove from playlist</em>.</td>
 </tr>
 <tr>
 <td>Right-click a track</td>
-<td><em>Remove track from playlist</em> / <em>Empty playlist</em>.</td>
+<td><em>Play track</em>, <em>Remove track from playlist</em>.</td>
 </tr>
 <tr>
 <td>Right-click anywhere else in the playlist</td>
-<td><em>Empty playlist</em>.</td>
+<td><em>Save all playlist releases offline</em>, <em>Empty playlist</em> (both also in the menus above), <em>Fold all</em> / <em>Unfold all</em>, <em>Rename playlist</em>, <em>Delete playlist</em>.</td>
 </tr>
 <tr>
-<td><strong>Save offline</strong> button</td>
-<td>Saves the release (see below). Becomes <em>Saving 3/9</em> then <em>Saved</em>.</td>
+<td><strong>Download icon</strong></td>
+<td>Saves the release offline (see below). Grey: not saved; orange with <em>Saving 3/9</em> below it: downloading; green check mark: saved; red: some tracks failed, click to retry.</td>
+</tr>
+<tr>
+<td><strong>Bandcamp icon</strong></td>
+<td>Opens the page of the release in your browser.</td>
 </tr>
 </tbody>
 </table>
@@ -296,7 +342,7 @@ the next release plays.</p>
 needed).</p>
 <ul>
 <li>Same interactions as an artist / label page (click, middle-click, right-click). Each tile has a red <strong>×</strong> to remove the
-  release from the library (this <strong>deletes its files</strong>; a file that is currently playing is deleted when it stops).
+  release from the library (this <strong>deletes its files</strong>, once the 10 seconds to undo it are over; a file that is currently playing is deleted when it stops).
   A release still downloading shows its progress along the bottom of its cover.</li>
 <li><strong>Open saved releases folder</strong> button above the first release opens their <code>music</code> folder in Windows Explorer.</li>
 <li><strong>Sort menu</strong>: <em>Release name</em> (letter index), <em>Artist name</em> (letter index, default), <em>Date (newest first)</em>
@@ -324,14 +370,14 @@ needed).</p>
   panel starts (if nothing is playing). Releases saved to the library are never deleted automatically.</li>
 </ul>
 <h3 id="saving-to-the-local-library">Saving offline</h3>
-<p><strong>Save offline</strong> (on a playlist release, or right-click a release of the page → <em>Save release offline</em>) fetches fresh stream links, then downloads every streamable track and
+<p><strong>Save offline</strong> (the download icon of a playlist release, or right-click a release of the page → <em>Save release offline</em>) fetches fresh stream links, then downloads every streamable track and
 the cover into one folder per release (two files at a time), tags the files, and records the release in
 <code>library.json</code>. The release shows up in Saved releases immediately and is playable track by track as files arrive.</p>
 <p>Files are named by the <strong>file naming template</strong> (default
 <code>&lt;ARTIST&gt;\&lt;ARTIST&gt; - &lt;YEAR&gt; - &lt;ALBUM&gt;\&lt;TRACKNUMBER&gt; - &lt;TITLE&gt;.mp3</code>, plus <code>cover.jpg</code> in the release folder). A release
 keeps the paths it was saved with even if you change the template later.</p>
-<p>Tracks that fail to download are retried once with fresh links. If some still fail, the release's button shows
-<strong>Retry N failed</strong> (and its cover a red bar); click it, or right-click → <em>Retry failed tracks</em>.
+<p>Tracks that fail to download are retried once with fresh links. If some still fail, the release's download icon turns
+red (and its cover gets a red bar); click it, or right-click → <em>Retry failed tracks</em>.
 <em>Save all playlist releases offline</em> (playlist right-click) and saving a selection of releases save them one
 after the other, one Bandcamp page every 1.5 s.</p>
 <h3 id="settings-bottom-left-button">Settings (bottom-left button)</h3>
@@ -374,6 +420,10 @@ after the other, one Bandcamp page every 1.5 s.</p>
 <tr>
 <td><strong>Header height</strong></td>
 <td>Compact 84 / Normal 96 (default) / Tall 120 px.</td>
+</tr>
+<tr>
+<td><strong>Check favorites for new releases once a day</strong></td>
+<td>On by default. Off: only when you ask for a check.</td>
 </tr>
 <tr>
 <td><strong>Clear URL history</strong></td>
@@ -445,7 +495,12 @@ playing), red (remove), orange (Discogs hover).</p>
 <tr>
 <td>Grid / list</td>
 <td>Mouse wheel</td>
-<td>Scroll (grids by row, playlist by 5 rows)</td>
+<td>Scroll (grids by row)</td>
+</tr>
+<tr>
+<td>Scrollbar</td>
+<td>Drag, or click beside the thumb</td>
+<td>Scroll</td>
 </tr>
 <tr>
 <td>Index letter / year</td>
@@ -476,6 +531,21 @@ playing), red (remove), orange (Discogs hover).</p>
 <td>Playlist selection</td>
 <td><strong>Delete</strong></td>
 <td>Remove</td>
+</tr>
+<tr>
+<td>Playlist selection</td>
+<td>Up / Down, Enter, Space</td>
+<td>Move, play, show or hide the tracks</td>
+</tr>
+<tr>
+<td>Anywhere</td>
+<td><strong>Ctrl+Z</strong></td>
+<td>Undo the last removal, or move to another playlist (10 seconds)</td>
+</tr>
+<tr>
+<td>URL box</td>
+<td>Type a name</td>
+<td>Search Bandcamp; click a result (or Up / Down and Enter) to load the page or add the release to the playlist</td>
 </tr>
 <tr>
 <td>URL box</td>
@@ -513,8 +583,9 @@ playing), red (remove), orange (Discogs hover).</p>
 <pre><code>&lt;foobar2000 profile&gt;\bandcamp-cache\          fixed location: settings and lists
     config.json        address, selected release, save folder, naming template, index threshold, sort choices
     releases.json      release list of the last loaded page (the panel reopens as you left it)
-    playlist.json      the Playlist tab (order, per-release track order)
+    playlists.json     the playlists (order, per-release track order)
     favorites.json     the Favorite pages tab (address, name, profile picture)
+    new-releases.json  known and new releases of the favorite pages
 
 &lt;save folder&gt;\                                  default: the same bandcamp-cache folder
     library.json       the saved releases (releases, tracklists, file paths relative to music\)
@@ -523,6 +594,8 @@ playing), red (remove), orange (Discogs hover).</p>
     thumbs\            cover thumbnails (cleaned at start)
     artwork\           header covers and the Bandcamp page's header image
 </code></pre>
+<p>Versions up to 1.1 kept a single playlist in <code>playlist.json</code>. It is read once, on the first start of a newer version, and
+left untouched.</p>
 <p>The foobar2000 playlist <strong>Bandcamp Releases</strong> is created and managed by the panel; it is emptied at start-up when
 nothing is playing.</p>
 <h2 id="troubleshooting-and-limitations">Troubleshooting and limitations</h2>
@@ -537,6 +610,10 @@ nothing is playing.</p>
 <tr>
 <td>"Couldn't load page (HTTP 404)"</td>
 <td>Check the address. Some pages need the exact subdomain.</td>
+</tr>
+<tr>
+<td>"The search isn't available"</td>
+<td>Bandcamp did not answer, or changed its search. Type the address instead. After two failures in a row, typing no longer searches for 5 minutes; Enter still tries.</td>
 </tr>
 <tr>
 <td>HTTP <strong>429</strong> / many failures</td>
@@ -578,7 +655,7 @@ nothing is playing.</p>
   top of the playback section to also log one line per track (off by default).</li>
 </ul>
 <h2 id="code-structure-and-main-functionalities">Code structure and main functionalities</h2>
-<p>The whole project is <strong>one self-contained script</strong> (<code>foo_bandcamp.js</code>, a single JSplitter panel, about 7,300
+<p>The whole project is <strong>one self-contained script</strong> (<code>foo_bandcamp.js</code>, a single JSplitter panel, about 9,100
 lines) written in plain JavaScript with no external dependencies. It is organised in clearly marked sections:</p>
 <table>
 <thead>
@@ -597,8 +674,20 @@ lines) written in plain JavaScript with no external dependencies. It is organise
 <td>Header notices (<code>showStatusNotice</code>), Discogs search, <code>pointInRect</code> / <code>findHitTarget</code>.</td>
 </tr>
 <tr>
+<td><em>Undo</em></td>
+<td><code>offerUndo</code> (what to restore, and what to finish once the time is over), <code>undoLast</code>, <code>drawUndoBar</code>.</td>
+</tr>
+<tr>
+<td><em>Scrollbar</em></td>
+<td>The draggable scrollbar of the grids and the playlist.</td>
+</tr>
+<tr>
 <td><em>URL input box</em></td>
 <td>A complete single-line text editor drawn by the panel (caret, selection, clipboard, word movement).</td>
+</tr>
+<tr>
+<td><em>Bandcamp search</em></td>
+<td><code>searchTextChanged</code> → <code>runSearch</code> → <code>parseSearchResults</code>, and the list above the box (<code>drawSearchList</code>, <code>pickSearchResult</code>). Nothing else depends on it.</td>
 </tr>
 <tr>
 <td><em>Text &amp; cover helpers</em></td>
@@ -610,7 +699,7 @@ lines) written in plain JavaScript with no external dependencies. It is organise
 </tr>
 <tr>
 <td><em>HTTP</em></td>
-<td><code>httpGet</code> + <code>on_http_request_done</code>, routing asynchronous responses to callbacks.</td>
+<td><code>httpGet</code>, <code>httpPostJson</code> + <code>on_http_request_done</code>, routing asynchronous responses to callbacks.</td>
 </tr>
 <tr>
 <td><em>Bandcamp page parsing</em></td>
@@ -626,7 +715,7 @@ lines) written in plain JavaScript with no external dependencies. It is organise
 </tr>
 <tr>
 <td><em>Playlist</em></td>
-<td>Entries with their own track order (<code>entryOrder</code>), add / remove / reorder support, <code>resetUpcoming</code>, auto expand/collapse.</td>
+<td>The playlists (<code>createList</code>, <code>showList</code>, <code>moveToList</code>), entries with their own track order (<code>entryOrder</code>), add / remove / reorder support, <code>resetUpcoming</code>, auto expand/collapse.</td>
 </tr>
 <tr>
 <td><em>Header image</em></td>
@@ -638,7 +727,7 @@ lines) written in plain JavaScript with no external dependencies. It is organise
 </tr>
 <tr>
 <td><em>Favorites</em></td>
-<td><code>toggleFavorite</code>, <code>openFavorite</code>, storage, <code>getFavoritesView</code>. The profile picture is found by <code>parseBandPhoto</code>.</td>
+<td><code>toggleFavorite</code>, <code>openFavorite</code>, storage, <code>getFavoritesView</code>. The profile picture is found by <code>parseBandPhoto</code>. New releases: <code>favCheckStep</code>, <code>updateNews</code>, <code>playlistFromNew</code>.</td>
 </tr>
 <tr>
 <td><em>Local library</em></td>
@@ -672,6 +761,8 @@ lines) written in plain JavaScript with no external dependencies. It is organise
   <code>info</code> (loaded from the release page) holds <code>artist, title, year, date, artUrl</code> and
   <code>tracks[] = { num, title, artist, duration, file }</code>, where <code>file</code> is the Bandcamp stream URL (empty for library
   releases loaded from disk). Releases shared between tabs are the <em>same object</em>, so a loaded tracklist is loaded once.</li>
+<li><strong>Playlists</strong> (<code>state.lists[]</code>): <code>{ name, queue, scroll }</code>. <code>state.list</code> is the one shown, and
+  <code>state.queue</code> is its <code>queue</code>.</li>
 <li><strong>Playlist entry</strong> (<code>state.queue[]</code>): <code>{ rel, expanded, order, custom, savedOrder }</code>; <code>order</code> lists track indexes in
   playlist order, so removing or reordering tracks never touches the release itself. A release added several times has one entry per
   copy, all sharing the same <code>rel</code>.</li>
@@ -741,6 +832,21 @@ text levels); all drawing uses <code>C.*</code> roles. <code>on_colours_changed<
 <td><code>FETCH_PARALLEL</code></td>
 <td><code>4</code></td>
 <td>Release pages loaded at the same time.</td>
+</tr>
+<tr>
+<td><code>HEAD_ROW_H</code>, <code>TRACK_ROW_H</code></td>
+<td><code>72</code>, <code>24</code></td>
+<td>Height of the release and track rows of the playlist.</td>
+</tr>
+<tr>
+<td><code>UNDO_MS</code></td>
+<td><code>10000</code></td>
+<td>How long a removal can be undone.</td>
+</tr>
+<tr>
+<td><code>FAV_CHECK_EVERY</code></td>
+<td>24 h</td>
+<td>Time between two automatic checks of a favorite page.</td>
 </tr>
 <tr>
 <td><code>SAVE_PARALLEL</code></td>
