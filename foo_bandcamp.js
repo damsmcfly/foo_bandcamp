@@ -1284,8 +1284,8 @@ function cogPath() {
 /**
  * Draws a small icon.
  * @param {GdiGraphics} gr
- * @param {string} name - "heart" (outline), "heartfull", "info", "cog", "bandcamp", "download", "play" (triangle pointing
- *        right) or "down" (triangle pointing down)
+ * @param {string} name - "heart" (outline), "heartfull", "info", "cog", "bandcamp", "download", "downloaded", "play" (triangle
+ *        pointing right) or "down" (triangle pointing down)
  * @param {number} x
  * @param {number} y
  * @param {number} size - side in px
@@ -1304,6 +1304,9 @@ function drawIcon(gr, name, x, y, size, col) {
             body = '<path d="' + cogPath() + '" fill="' + c + '" fill-rule="evenodd"/>';
         } else if (name === "download") { // an arrow above a tray
             body = '<path d="M10 2H14V10H19L12 17L5 10H10ZM2 15H5V19H19V15H22V22H2Z" fill="' + c + '"/>';
+        } else if (name === "downloaded") { // a check mark above the same tray
+            body = '<path d="M7 9.2L11 13.2L18.5 4" fill="none" stroke="' + c + '" stroke-width="3.4"/>' +
+                '<path d="M2 15H5V19H19V15H22V22H2Z" fill="' + c + '"/>';
         } else if (name === "play") {
             body = '<path d="M4 2L21 12L4 22Z" fill="' + c + '"/>';
         } else if (name === "down") {
@@ -1325,7 +1328,7 @@ function drawIcon(gr, name, x, y, size, col) {
     if (img) {
         gr.DrawImage(img, x, y, size, size, 0, 0, img.Width, img.Height);
     } else { // no SVG support: a character instead
-        const chars = { info: "i", cog: "\u2699", heartfull: "\u2665", heart: "\u2661", bandcamp: "\u25CF", play: "\u25B6", down: "\u25BC", download: "\u2193" };
+        const chars = { info: "i", cog: "\u2699", heartfull: "\u2665", heart: "\u2661", bandcamp: "\u25CF", play: "\u25B6", down: "\u25BC", download: "\u2193", downloaded: "\u2713" };
         gr.GdiDrawText(chars[name], fontArtist, col, x - 2, y - 2, size + 4, size + 4, FLAGS_BTN);
     }
 }
@@ -6565,7 +6568,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
             // while saving, the progress ("Saving 3/9") is written below the icon instead
             const saveCol = sb.state === "retry" ? C.bad : (sb.state === "saving" ? C.busy : (sb.state === "saved" ? C.good : C.textDim));
             const canClick = sb.state === "save" || sb.state === "retry";
-            drawIcon(gr, "download", saveRect.x + 3, saveRect.y + 3, btnH - 6, isSaveHov && canClick ? C.textStrong : saveCol);
+            drawIcon(gr, sb.state === "saved" ? "downloaded" : "download", saveRect.x + 3, saveRect.y + 3, btnH - 6, isSaveHov && canClick ? C.textStrong : saveCol);
             if (sb.state === "saving") {
                 const progW = measureTextWidth(gr, sb.text, fontNotice) + 2;
                 const progX = Math.min(saveRect.x + Math.floor((btnH - progW) / 2), rightEdge - progW);
