@@ -15,9 +15,10 @@
 const PLAYLIST_NAME = "Bandcamp Releases";
 const PLAY_PENDING_TIMEOUT_MS = 30000;
 const HEADER_HEIGHT = 96; // default height of the header (Settings: state.headerHeight)
-const TRACK_ROW_H = 36;
-const THUMB_SIZE = 32; // size of the cover thumbnail in the tracklist
-const SCROLL_STEP_ROWS = 5;
+const HEAD_ROW_H = 72;    // playlist: height of the row of a release
+const TRACK_ROW_H = 24;   // playlist: height of the row of a track
+const THUMB_SIZE = 64;    // playlist: side of the cover in the row of a release
+const SCROLL_STEP_PX = 180; // playlist: height scrolled by one step of the mouse wheel (rounded to whole rows)
 const FOOT_H = 24;
 const TAB_H = 30;         // height of the tabs
 const TAB_RADIUS = 6;     // radius of their top corners
@@ -184,6 +185,10 @@ const fontTabMedium = gdi.Font("Segoe UI", 13, 1); // text of the tabs; the smal
 const fontTabSmall = gdi.Font("Segoe UI", 11, 1);
 const fontHistMain = gdi.Font("Segoe UI", 12, 0);
 const fontHistSub = gdi.Font("Segoe UI", 10, 2);
+const fontRelTitle = gdi.Font("Segoe UI", 17, 1);   // playlist, row of a release: title, artist, date and label
+const fontRelArtist = gdi.Font("Segoe UI", 14, 2);
+const fontRelMeta = gdi.Font("Segoe UI", 12, 0);
+const fontRelBtn = gdi.Font("Segoe UI", 11, 1);
 const fontIndex = gdi.Font("Segoe UI", 8, 1); // letters of the library index
 const fontLinkBtn = gdi.Font("Segoe UI", 9, 5); // bold + underline
 
@@ -210,7 +215,7 @@ let linkBtnRect = { x: 0, y: 0, w: 70, h: FOOT_H, visible: false };
 let favBtnRect = { x: 0, y: 0, w: 0, h: FOOT_H, visible: false };     // footer, heart: adds / removes the loaded page to / from the favorites
 let playlistLayout = { items: [], endY: 0, atEnd: false, contentW: 0 }; // rows drawn last, for drag and drop
 let goBtnRect = { x: 0, y: 0, w: 36, h: FOOT_H, visible: false };
-let listRect = { x: 0, y: 0, w: 0, h: 0, visibleRows: 0 };
+let listRect = { x: 0, y: 0, w: 0, h: 0 };
 let urlRect = { x: 0, y: 0, w: 0, h: 20, visible: false };
 let urlClearRect = { x: 0, y: 0, w: 0, h: 20 };
 let hitTargets = [];
@@ -270,6 +275,23 @@ function openDiscogsSearch(item) {
     } catch (e) {
         console.log("Failed to open Discogs URL:", e);
         showStatusNotice("Discogs launch failed");
+    }
+}
+
+/**
+ * Opens the Bandcamp page of a release in the default browser.
+ * @param {Object} rel
+ */
+let lastBandcampTime = 0;
+function openReleasePage(rel) {
+    if (!rel || !rel.url) return;
+    if (Date.now() - lastBandcampTime < 800) return; // a double click would otherwise open two tabs
+    lastBandcampTime = Date.now();
+    try {
+        utils.Run(rel.url);
+    } catch (e) {
+        console.log("Failed to open the release page:", e);
+        showStatusNotice("Couldn't open the Bandcamp page");
     }
 }
 
@@ -1038,7 +1060,7 @@ function getThumb(url, size) {
 // Grey disc with a slanted bar (Bandcamp-like mark), shown when there is no cover art.
 // fill-rule="evenodd" makes the bar transparent, so the panel background shows through it.
 const LOGO_SVG_PATH = "M82.6,0 A82.6,82.6 0 1,0 82.6,165.2 A82.6,82.6 0 1,0 82.6,0 Z M40,118 L70,47 L128,47 L98,118 Z";
-let logoCache = {}; // size in px -> rasterized logo (the header logo and the 32 px placeholders coexist)
+let logoCache = {}; // size in px -> rasterized logo (the header logo and the placeholders of the playlist coexist)
 
 /**
  * Returns the logo rasterized at the given size (square), cached per size.
@@ -1102,7 +1124,7 @@ function cogPath() {
 /**
  * Draws a small icon.
  * @param {GdiGraphics} gr
- * @param {string} name - "heart" (outline), "heartfull", "info" or "cog"
+ * @param {string} name - "heart" (outline), "heartfull", "info", "cog" or "bandcamp"
  * @param {number} x
  * @param {number} y
  * @param {number} size - side in px
@@ -1112,18 +1134,21 @@ function drawIcon(gr, name, x, y, size, col) {
     const ck = name + "|" + size + "|" + col;
     if (iconCache[ck] === undefined) {
         const c = themeHex(col);
+        const box = name === "bandcamp" ? 165.2 : 24; // side of the box the path is drawn in
         let body = "";
         if (name === "info") {
             body = '<circle cx="12" cy="12" r="10.5" fill="none" stroke="' + c + '" stroke-width="1.8"/>' +
                 '<circle cx="12" cy="7.2" r="1.5" fill="' + c + '"/><rect x="10.8" y="10.4" width="2.4" height="7.4" fill="' + c + '"/>';
         } else if (name === "cog") {
             body = '<path d="' + cogPath() + '" fill="' + c + '" fill-rule="evenodd"/>';
+        } else if (name === "bandcamp") { // same mark as the placeholder logo
+            body = '<path d="' + LOGO_SVG_PATH + '" fill="' + c + '" fill-rule="evenodd"/>';
         } else {
             body = '<path d="' + HEART_SVG_PATH + '" fill="' + (name === "heartfull" ? c : "none") + '" stroke="' + c + '" stroke-width="2.2"/>';
         }
         let img = null;
         try {
-            img = gdi.LoadSVG('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' + body + '</svg>', size);
+            img = gdi.LoadSVG('<svg xmlns="http://www.w3.org/2000/svg" width="' + box + '" height="' + box + '" viewBox="0 0 ' + box + ' ' + box + '">' + body + '</svg>', size);
         } catch (e) {
             console.log("Bandcamp panel icon error:", e);
         }
@@ -1133,7 +1158,7 @@ function drawIcon(gr, name, x, y, size, col) {
     if (img) {
         gr.DrawImage(img, x, y, size, size, 0, 0, img.Width, img.Height);
     } else { // no SVG support: a character instead
-        const chars = { info: "i", cog: "\u2699", heartfull: "\u2665", heart: "\u2661" };
+        const chars = { info: "i", cog: "\u2699", heartfull: "\u2665", heart: "\u2661", bandcamp: "\u25CF" };
         gr.GdiDrawText(chars[name], fontArtist, col, x - 2, y - 2, size + 4, size + 4, FLAGS_BTN);
     }
 }
@@ -1490,9 +1515,54 @@ function isoDate(s) {
 }
 
 /**
+ * The label(s) of a release page, "" when the release has none (self-released). Tries, in this order: the record
+ * label named in the page's JSON-LD block, the "more from <label>" link at the top of the page, and the owner of
+ * the page when that is a label.
+ * @param {string} html
+ * @param {string} artist - artist of the release: an artist is not shown as their own label
+ * @returns {string} label names separated by ", "
+ */
+function parseLabels(html, artist) {
+    const names = [];
+    const add = function (name) {
+        const n = cleanMetaString(name);
+        const same = function (v) { return v.toLowerCase() === n.toLowerCase(); };
+        if (n && !same(cleanMetaString(artist)) && !names.some(same)) names.push(n);
+    };
+
+    let ld = null;
+    const lm = html.match(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/i);
+    if (lm) {
+        try {
+            ld = JSON.parse(lm[1]);
+        } catch (e) {
+            console.log("Bandcamp panel JSON-LD parse error:", e);
+        }
+    }
+    if (ld) {
+        const formats = (ld.inAlbum || ld).albumRelease; // a track page describes its album in inAlbum
+        [].concat(formats || []).forEach(function (f) {
+            [].concat((f && f.recordLabel) || []).forEach(function (l) { add(l && l.name); });
+        });
+    }
+
+    if (names.length === 0) {
+        const back = html.match(/<a\b[^>]*class="[^"]*back-to-label-link[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
+        const parts = back ? back[1].split(/<br\s*\/?>/i) : [];
+        if (parts.length > 1) add(parts[1].replace(/<[^>]+>/g, " "));
+    }
+
+    if (names.length === 0 && ld && ld.publisher) { // only the owner of the page tells whether it is a label
+        const bm = html.match(/data-band="([^"]*)"/i);
+        if (bm && /"is_label"\s*:\s*true/.test(decodeAttr(bm[1]))) add(ld.publisher.name);
+    }
+    return names.join(", ");
+}
+
+/**
  * Extracts the tracklist of a release page from its data-tralbum attribute (JSON).
  * @param {string} html
- * @returns {{artist: string, title: string, year: string, artUrl: string, tracks: Object[]}|null}
+ * @returns {{artist: string, title: string, year: string, date: string, label: string, artUrl: string, tracks: Object[]}|null}
  *          tracks: {num, title, artist, duration (s), file (stream URL or "" if not streamable)}
  */
 function parseReleasePage(html) {
@@ -1536,6 +1606,7 @@ function parseReleasePage(html) {
         title: cleanMetaString(cur.title),
         year: dateMatch ? dateMatch[1] : "",
         date: isoDate(rawDate),
+        label: parseLabels(html, tr.artist),
         artUrl: artId ? artUrlFromId(artId) : "",
         tracks: tracks
     };
@@ -1980,6 +2051,24 @@ function refreshStreams(rel, cb, force) {
         const cbs = rel.refreshCbs;
         rel.refreshCbs = null;
         for (let i = 0; i < cbs.length; i++) cbs[i](good);
+        window.Repaint();
+    });
+}
+
+/**
+ * Reads the label (and the date, if missing) of a release that was saved offline by a version that did not keep the
+ * label. Asked once per session, so it is not repeated without a connection.
+ * @param {Object} rel
+ */
+function completeDetails(rel) {
+    if (!rel.info || typeof rel.info.label === "string" || rel.detailsAsked) return;
+    rel.detailsAsked = true;
+    httpGet(rel.url, function (ok, text) {
+        const fresh = ok ? parseReleasePage(text) : null;
+        if (!fresh || !rel.info) return;
+        rel.info.label = fresh.label;
+        if (!rel.info.date) rel.info.date = fresh.date;
+        if (isSaved(rel)) saveLibrary();
         window.Repaint();
     });
 }
@@ -2953,6 +3042,19 @@ function relDate(rel) {
     return y ? y + "-00-00" : "";
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * Release date of a release for display: "12 Sep 2023", or only the year, "" if unknown.
+ * @param {Object} rel
+ * @returns {string}
+ */
+function relDateText(rel) {
+    const m = relDate(rel).match(/^(\d{4})-(\d\d)-(\d\d)$/);
+    if (!m) return "";
+    return m[2] === "00" ? m[1] : Number(m[3]) + " " + MONTHS[Number(m[2]) - 1] + " " + m[1];
+}
+
 /**
  * Comparison by release date, newest first; releases without a date last; then by artist and title.
  * @param {Object} x
@@ -3400,7 +3502,7 @@ function saveLibrary() {
                 layout: r.layout ? { dir: relToMusic(r.layout.dir), files: r.layout.paths.map(relToMusic) } : null,
                 missing: r.missing || 0,
                 info: {
-                    artist: info.artist, title: info.title, year: info.year || "", date: info.date || "", artUrl: info.artUrl || "",
+                    artist: info.artist, title: info.title, year: info.year || "", date: info.date || "", label: info.label, artUrl: info.artUrl || "",
                     tracks: info.tracks.map(function (t) {
                         return { num: t.num, title: t.title, artist: t.artist, duration: t.duration };
                     })
@@ -3435,6 +3537,7 @@ function loadLibrary() {
                     title: cleanMetaString(r.info.title),
                     year: r.info.year || "",
                     date: r.info.date || "",
+                    label: typeof r.info.label === "string" ? cleanMetaString(r.info.label) : undefined, // see completeDetails
                     artUrl: r.info.artUrl || r.artUrl || "",
                     tracks: r.info.tracks.map(function (t, k) {
                         return {
@@ -3682,8 +3785,8 @@ function scrollToEntry(q) {
     const rows = buildRows();
     for (let i = 0; i < rows.length; i++) {
         if (rows[i].type === "head" && rows[i].entry === q) {
-            const vis = Math.max(1, listRect.visibleRows);
-            if (i < state.scrollOffset || i >= state.scrollOffset + vis) state.scrollOffset = i;
+            const bottom = rowsHeight(rows, state.scrollOffset, i + 1);
+            if (i < state.scrollOffset || bottom > listRect.h) state.scrollOffset = i;
             clampScrollOffset();
             return;
         }
@@ -5001,21 +5104,6 @@ function setGridScroll(v) {
 }
 
 /**
- * Number of rows of the Playlist tab: a row per release plus, for an expanded release, its tracks that are
- * still in the playlist (or one note row while its tracklist is loading or failed).
- * @returns {number}
- */
-function getRowCount() {
-    let n = 0;
-    for (let i = 0; i < state.queue.length; i++) {
-        const q = state.queue[i];
-        n += 1;
-        if (q.expanded) n += q.rel.info ? entryOrder(q).length : 1;
-    }
-    return n;
-}
-
-/**
  * The rows of the Playlist tab. Types: "head" (a release: entry, ei), "track" (entry, ei, idx = track index in
  * the release, pos = position in the playlist order), "note" (an expanded release whose tracklist is loading
  * or failed).
@@ -5040,21 +5128,49 @@ function buildRows() {
 }
 
 /**
- * Highest valid scroll offset of the tracklist (total rows minus visible rows).
- * @param {number} [visibleRows] - defaults to the last painted row count
+ * Height of a row of the Playlist tab: the row of a release is bigger than the others.
+ * @param {Object} row - from buildRows()
  * @returns {number}
  */
-function getMaxScrollOffset(visibleRows) {
-    const vis = Math.max(1, visibleRows || listRect.visibleRows || 1);
-    return Math.max(0, getRowCount() - vis);
+function rowHeight(row) {
+    return row.type === "head" ? HEAD_ROW_H : TRACK_ROW_H;
 }
 
 /**
- * Keeps state.scrollOffset within [0, max].
- * @param {number} [visibleRows]
+ * Total height of the rows from index `from` up to (not including) index `to`.
+ * @param {Object[]} rows - from buildRows()
+ * @param {number} from
+ * @param {number} to
+ * @returns {number}
  */
-function clampScrollOffset(visibleRows) {
-    const maxOff = getMaxScrollOffset(visibleRows);
+function rowsHeight(rows, from, to) {
+    let h = 0;
+    for (let i = from; i < to; i++) h += rowHeight(rows[i]);
+    return h;
+}
+
+/**
+ * Highest valid scroll offset of the playlist: the first row from which all the rows to the end fit in the view.
+ * @param {Object[]} [rows] - from buildRows()
+ * @returns {number}
+ */
+function getMaxScrollOffset(rows) {
+    rows = rows || buildRows();
+    let off = rows.length;
+    let h = 0;
+    while (off > 0 && h + rowHeight(rows[off - 1]) <= listRect.h) {
+        off--;
+        h += rowHeight(rows[off]);
+    }
+    return Math.max(0, Math.min(off, rows.length - 1));
+}
+
+/**
+ * Keeps state.scrollOffset (index of the first row shown) within [0, max].
+ * @param {Object[]} [rows] - from buildRows()
+ */
+function clampScrollOffset(rows) {
+    const maxOff = getMaxScrollOffset(rows);
     if (state.scrollOffset > maxOff) state.scrollOffset = maxOff;
     if (state.scrollOffset < 0) state.scrollOffset = 0;
 }
@@ -5222,7 +5338,7 @@ function resumePlayback() {
 }
 
 /**
- * Scrolls the grid by one row or the playlist by SCROLL_STEP_ROWS rows.
+ * Scrolls the grid by one row or the playlist by about SCROLL_STEP_PX (whole rows).
  * @param {number} step - positive: up, negative: down
  */
 function on_mouse_wheel(step) {
@@ -5238,15 +5354,19 @@ function on_mouse_wheel(step) {
         }
         return;
     }
-    const maxOff = getMaxScrollOffset();
+    const rows = buildRows();
+    const maxOff = getMaxScrollOffset(rows);
     if (maxOff <= 0) return;
 
     const prev = state.scrollOffset;
+    let off = prev;
+    let moved = 0;
     if (step > 0) {
-        state.scrollOffset = Math.max(0, state.scrollOffset - SCROLL_STEP_ROWS);
+        while (off > 0 && (moved === 0 || moved + rowHeight(rows[off - 1]) <= SCROLL_STEP_PX)) moved += rowHeight(rows[--off]);
     } else if (step < 0) {
-        state.scrollOffset = Math.min(maxOff, state.scrollOffset + SCROLL_STEP_ROWS);
+        while (off < maxOff && (moved === 0 || moved + rowHeight(rows[off]) <= SCROLL_STEP_PX)) moved += rowHeight(rows[off++]);
     }
+    state.scrollOffset = off;
 
     if (state.scrollOffset !== prev) {
         state.hoveredTarget = null;
@@ -5456,6 +5576,8 @@ function on_mouse_lbtn_up(x, y, mask) {
     } else if (hit.type === "tileremove") {
         if (state.tab === "fav") removeFavorites([hit.rel]);
         else removeFromLibrary(hit.rel);
+    } else if (hit.type === "bandcamp") {
+        openReleasePage(hit.rel);
     } else if (hit.type === "save") {
         if (saveButtonState(hit.rel).state === "retry") retrySave(libFind(hit.rel.url));
         else saveToLibrary(hit.rel);
@@ -5465,8 +5587,8 @@ function on_mouse_lbtn_up(x, y, mask) {
 }
 
 /**
- * Draws the Playlist tab: one row per release (artwork, name - artist, "Save offline" button, total duration; click
- * to expand or collapse) and below an expanded release its tracks (double click to play). The selected row is
+ * Draws the Playlist tab: one row per release (artwork, title, artist, date and label, link to its Bandcamp page,
+ * "Save offline" button, total duration; double click to expand or collapse) and below an expanded release its tracks (double click to play). The selected row is
  * highlighted, the row being dragged is marked and a line shows where it would be dropped. Also records the rows
  * drawn (playlistLayout) for drag and drop.
  * @param {GdiGraphics} gr
@@ -5474,39 +5596,44 @@ function on_mouse_lbtn_up(x, y, mask) {
  * @param {number} pad
  * @param {number} listY
  * @param {number} listW
- * @param {number} maxVisibleRows
+ * @param {number} availH - height of the view
  * @param {string|null} hoveredKey
  */
-function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) {
+function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
     playlistLayout = { items: [], endY: listY, atEnd: false, contentW: listW };
     if (rows.length === 0) {
         drawEmptyMessage(gr, "The playlist is empty. On an artist or label page, middle-click a release or right-click it and choose \"Send to Bandcamp playlist\".",
             pad, listY, listW, listRect.h);
         return;
     }
-    if (maxVisibleRows <= 0) return;
+    const startIdx = state.scrollOffset;
+    let endIdx = startIdx; // only whole rows are drawn
+    let viewH = 0;
+    while (endIdx < rows.length && viewH + rowHeight(rows[endIdx]) <= availH) viewH += rowHeight(rows[endIdx++]);
+    if (endIdx === startIdx) return;
 
-    const hasScrollbar = rows.length > maxVisibleRows;
+    const hasScrollbar = startIdx > 0 || endIdx < rows.length;
     const sbW = hasScrollbar ? 6 : 0;
     const contentW = hasScrollbar ? Math.max(40, listW - sbW - 4) : listW;
-    const startIdx = state.scrollOffset;
-    const endIdx = Math.min(rows.length, startIdx + maxVisibleRows);
     const dragSrc = state.drag ? state.drag.src : null;
     const playingEntry = state.playing ? liveEntry(state.playing.rel, state.playing.entry) : null;
     playlistLayout.contentW = contentW;
     playlistLayout.atEnd = endIdx >= rows.length;
-    playlistLayout.endY = listY + (endIdx - startIdx) * TRACK_ROW_H;
+    playlistLayout.endY = listY + viewH;
 
+    let nextY = listY;
     for (let idx = startIdx; idx < endIdx; idx++) {
         const row = rows[idx];
+        const rowH = rowHeight(row);
         const q = row.entry;
         const rel = q.rel;
-        const ry = listY + (idx - startIdx) * TRACK_ROW_H;
-        const rowRect = { x: pad, y: ry, w: contentW, h: TRACK_ROW_H };
+        const ry = nextY;
+        nextY += rowH;
+        const rowRect = { x: pad, y: ry, w: contentW, h: rowH };
         const rightEdge = rowRect.x + rowRect.w - 4;
-        const numX = rowRect.x + 4 + THUMB_SIZE + 2; // column right of the artwork
+        const numX = rowRect.x + 4 + THUMB_SIZE + 8; // column right of the artwork
         const numW = 40;
-        playlistLayout.items.push({ row: row, y: ry, h: TRACK_ROW_H });
+        playlistLayout.items.push({ row: row, y: ry, h: rowH });
 
         const isSel = (row.type === "head" || row.type === "track") && isRowSelected(q, row.type === "head" ? null : row.idx);
         const isSrc = !!(dragSrc && dragSrc.entry === q &&
@@ -5518,14 +5645,20 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
             const isOpen = !!q.expanded;
             const isPlayingRel = playingEntry === q;
 
-            // "Save offline" button (its hit target comes first, so it wins over the row)
-            const durW = 64;
+            // on the right: link to the Bandcamp page, "Save offline" button, duration (the hit targets of the first two
+            // come before the one of the row, so they win over it)
+            const durW = contentW >= 360 ? 70 : 0; // a very narrow panel has no room for the duration
+            const btnH = 26;
+            const btnY = ry + Math.floor((rowH - btnH) / 2);
             const sb = saveButtonState(rel);
-            const saveLabel = sb.state === "save" ? (contentW >= 400 ? "Save offline" : "Save") : sb.text;
-            const saveW = measureTextWidth(gr, saveLabel, fontDiscogsBtn) + 18;
-            const saveRect = { x: rightEdge - durW - 8 - saveW, y: ry + Math.floor((TRACK_ROW_H - 20) / 2), w: saveW, h: 20 };
+            const saveLabel = sb.state === "save" ? (contentW >= 480 ? "Save offline" : "Save") : sb.text;
+            const saveW = measureTextWidth(gr, saveLabel, fontRelBtn) + 22;
+            const saveRect = { x: rightEdge - durW - 8 - saveW, y: btnY, w: saveW, h: btnH };
             const saveKey = "save:" + row.ei;
             const isSaveHov = (hoveredKey === saveKey);
+            const bcRect = { x: saveRect.x - 8 - btnH, y: btnY, w: btnH, h: btnH };
+            const bcKey = "bandcamp:" + row.ei;
+            hitTargets.push({ rect: bcRect, type: "bandcamp", key: bcKey, entry: q, rel: rel, label: "Bandcamp" });
             hitTargets.push({ rect: saveRect, type: "save", key: saveKey, entry: q, rel: rel, label: "Save" });
             hitTargets.push({ rect: rowRect, type: "head", key: key, entry: q, ei: row.ei, rel: rel, label: "Release" });
 
@@ -5533,10 +5666,11 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
                 rowRect.x, ry, rowRect.w, rowRect.h,
                 isSrc ? C.dragFill : (isSel ? C.selFill : (isPlayingRel ? C.playHeadFill : (isHov ? C.hoverFill : (isOpen ? C.openFill : C.headFill))))
             );
+            gr.FillSolidRect(rowRect.x, ry + rowH - 1, rowRect.w, 1, C.bg); // separates the releases
             if (isPlayingRel) gr.FillSolidRect(rowRect.x, ry, 2, rowRect.h, C.accent);
 
             const thumb = thumbFor(rel);
-            const thumbRect = { x: rowRect.x + 2, y: ry + Math.floor((TRACK_ROW_H - THUMB_SIZE) / 2), w: THUMB_SIZE, h: THUMB_SIZE };
+            const thumbRect = { x: rowRect.x + 4, y: ry + Math.floor((rowH - THUMB_SIZE) / 2), w: THUMB_SIZE, h: THUMB_SIZE };
             if (thumb) {
                 gr.DrawImage(thumb, thumbRect.x, thumbRect.y, thumbRect.w, thumbRect.h, 0, 0, thumb.Width, thumb.Height);
             } else {
@@ -5547,8 +5681,9 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
             // total duration of the tracks that are still in the playlist (releases added in bulk load their
             // tracklist once their row is shown)
             if (!rel.info && !rel.loading && !rel.error) queueFetch(rel);
+            completeDetails(rel);
             const durText = rel.info ? formatDuration(entryDuration(q)) : (rel.error ? "unavailable" : "...");
-            gr.GdiDrawText(durText, fontHistSub, C.textFaint, rightEdge - durW, ry, durW, TRACK_ROW_H, FLAGS_RIGHT);
+            if (durW > 0) gr.GdiDrawText(durText, fontRelMeta, C.textDim, rightEdge - durW, ry, durW, rowH, FLAGS_RIGHT);
 
             // the button: "Save offline" -> "Saving 3/9" -> "Saved"
             const isRetry = sb.state === "retry";
@@ -5558,27 +5693,29 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
             const btnText = isRetry ? 0xFFE57373 : (sb.state === "save" ? (isSaveHov ? 0xFFFFFFFF : C.textSoft) : 0xFF81C784);
             gr.FillSolidRect(saveRect.x, saveRect.y, saveRect.w, saveRect.h, btnFill);
             gr.DrawRect(saveRect.x, saveRect.y, saveRect.w, saveRect.h, 1, btnLine);
-            gr.GdiDrawText(saveLabel, fontDiscogsBtn, btnText, saveRect.x, saveRect.y, saveRect.w, saveRect.h, FLAGS_BTN);
+            gr.GdiDrawText(saveLabel, fontRelBtn, btnText, saveRect.x, saveRect.y, saveRect.w, saveRect.h, FLAGS_BTN);
 
-            // expand / collapse arrow, then "name - artist"
-            gr.GdiDrawText(isOpen ? "\u25BC" : "\u25BA", fontHistSub, C.textDim, numX, ry, 14, TRACK_ROW_H, FLAGS_LEFT_ELLIPSIS);
-            const textX = numX + 16;
-            const textRight = saveRect.x - 6;
-            const titleCol = isPlayingRel ? C.accent : (isHov ? C.textStrong : C.text);
-            const titleW = measureTextWidth(gr, rel.title, fontHistMain);
-            const showArtist = !!rel.artist;
-            const sepW = showArtist ? measureTextWidth(gr, " - ", fontHistSub) : 0;
-            const reserve = showArtist ? (sepW + Math.min(60, measureTextWidth(gr, rel.artist, fontHistSub))) : 0;
-            const drawTitleW = Math.min(titleW, Math.max(12, textRight - textX - reserve));
-            gr.GdiDrawText(rel.title, fontHistMain, titleCol, textX, ry, drawTitleW, TRACK_ROW_H, FLAGS_LEFT_ELLIPSIS);
-            if (showArtist && textX + drawTitleW + sepW < textRight - 6) {
-                const ax = textX + drawTitleW;
-                gr.GdiDrawText(" - ", fontHistSub, C.textFaint, ax, ry, sepW, TRACK_ROW_H, FLAGS_LEFT_ELLIPSIS);
-                gr.GdiDrawText(rel.artist, fontHistSub, C.textDim, ax + sepW, ry, Math.max(10, textRight - ax - sepW), TRACK_ROW_H, FLAGS_LEFT_ELLIPSIS);
+            drawIcon(gr, "bandcamp", bcRect.x + 3, bcRect.y + 3, btnH - 6, hoveredKey === bcKey ? C.accent : C.textDim);
+
+            // expand / collapse arrow, then the title, the artist, and the date and label below each other
+            gr.GdiDrawText(isOpen ? "\u25BC" : "\u25BA", fontRelMeta, C.textDim, numX, ry, 16, rowH, FLAGS_LEFT_ELLIPSIS);
+            const textX = numX + 20;
+            const textW = Math.max(10, bcRect.x - 10 - textX);
+            const lines = [
+                { text: rel.title, font: fontRelTitle, h: 24, col: isPlayingRel ? C.accent : (isHov ? C.textStrong : C.text) },
+                { text: rel.artist, font: fontRelArtist, h: 20, col: C.textSoft },
+                { text: [relDateText(rel), rel.info && rel.info.label].filter(Boolean).join("  \u00B7  "), font: fontRelMeta, h: 18, col: C.textDim }
+            ].filter(function (l) { return !!l.text; });
+            let lineY = ry + Math.floor((rowH - lines.reduce(function (sum, l) { return sum + l.h; }, 0)) / 2);
+            let cut = false;
+            for (let i = 0; i < lines.length; i++) {
+                const l = lines[i];
+                gr.GdiDrawText(l.text, l.font, l.col, textX, lineY, textW, l.h, FLAGS_LEFT_ELLIPSIS);
+                if (measureTextWidth(gr, l.text, l.font) > textW) cut = true;
+                lineY += l.h;
             }
-            if (titleW + (showArtist ? sepW + measureTextWidth(gr, rel.artist, fontHistSub) : 0) > textRight - textX) {
-                addTip({ x: textX, y: ry, w: Math.max(10, textRight - textX), h: TRACK_ROW_H }, showArtist ? [rel.title, rel.artist] : [rel.title]);
-            }
+            if (cut) addTip({ x: textX, y: ry, w: textW, h: rowH }, lines.map(function (l) { return l.text; }));
+            addTip(bcRect, ["Open on Bandcamp"]);
             continue;
         }
 
@@ -5677,13 +5814,13 @@ function drawTrackRows(gr, rows, pad, listY, listW, maxVisibleRows, hoveredKey) 
     }
 
     if (hasScrollbar) {
-        const trackH = maxVisibleRows * TRACK_ROW_H;
+        const trackH = availH;
         const sbX = pad + listW - sbW;
         gr.FillSolidRect(sbX, listY, sbW, trackH, C.ctrlBg2);
 
-        const thumbH = Math.max(18, Math.round(trackH * maxVisibleRows / rows.length));
-        const currentMaxOff = Math.max(0, rows.length - maxVisibleRows);
-        const scrollFrac = currentMaxOff > 0 ? (state.scrollOffset / currentMaxOff) : 0;
+        const thumbH = Math.max(18, Math.round(trackH * viewH / rowsHeight(rows, 0, rows.length)));
+        const currentMaxOff = getMaxScrollOffset(rows);
+        const scrollFrac = currentMaxOff > 0 ? (rowsHeight(rows, 0, startIdx) / rowsHeight(rows, 0, currentMaxOff)) : 0;
         const thumbY = listY + Math.round((trackH - thumbH) * scrollFrac);
         gr.FillSolidRect(sbX + 1, thumbY, sbW - 2, thumbH, C.thumb);
     }
@@ -6534,24 +6671,23 @@ function on_paint(gr) {
         const showFooter = wh > listY + FOOT_H + 10;
         const footerReserve = showFooter ? (FOOT_H + 6) : 0;
         const availH = Math.max(0, wh - listY - pad - footerReserve);
-        const maxVisibleRows = Math.max(0, Math.floor(availH / TRACK_ROW_H));
         const listW = ww - pad * 2;
 
         listRect = {
             x: pad,
             y: listY,
             w: listW,
-            h: availH,
-            visibleRows: maxVisibleRows
+            h: availH
         };
 
-        clampScrollOffset(maxVisibleRows);
+        const playlistRows = state.tab === "playlist" ? buildRows() : null;
+        if (playlistRows) clampScrollOffset(playlistRows);
 
         drawTabBar(gr, pad, secY, listW, hoveredKey);
         if (toolbarH > 0) drawPanelToolbar(gr, pad, panelY, listW, hoveredKey);
 
         if (state.tab === "playlist") {
-            drawTrackRows(gr, buildRows(), pad, listY, listW, maxVisibleRows, hoveredKey);
+            drawTrackRows(gr, playlistRows, pad, listY, listW, availH, hoveredKey);
         } else {
             drawReleaseGrid(gr, pad, listY, listW, availH, hoveredKey);
         }
