@@ -188,7 +188,6 @@ const fontHistSub = gdi.Font("Segoe UI", 10, 2);
 const fontRelTitle = gdi.Font("Segoe UI", 17, 1);   // playlist, row of a release: title, artist, date and label
 const fontRelArtist = gdi.Font("Segoe UI", 14, 2);
 const fontRelMeta = gdi.Font("Segoe UI", 12, 0);
-const fontRelBtn = gdi.Font("Segoe UI", 11, 1);
 const fontIndex = gdi.Font("Segoe UI", 8, 1); // letters of the library index
 const fontLinkBtn = gdi.Font("Segoe UI", 9, 5); // bold + underline
 
@@ -1124,8 +1123,8 @@ function cogPath() {
 /**
  * Draws a small icon.
  * @param {GdiGraphics} gr
- * @param {string} name - "heart" (outline), "heartfull", "info", "cog", "bandcamp", "play" (triangle pointing right) or
- *        "down" (triangle pointing down)
+ * @param {string} name - "heart" (outline), "heartfull", "info", "cog", "bandcamp", "download", "play" (triangle pointing
+ *        right) or "down" (triangle pointing down)
  * @param {number} x
  * @param {number} y
  * @param {number} size - side in px
@@ -1142,6 +1141,8 @@ function drawIcon(gr, name, x, y, size, col) {
                 '<circle cx="12" cy="7.2" r="1.5" fill="' + c + '"/><rect x="10.8" y="10.4" width="2.4" height="7.4" fill="' + c + '"/>';
         } else if (name === "cog") {
             body = '<path d="' + cogPath() + '" fill="' + c + '" fill-rule="evenodd"/>';
+        } else if (name === "download") { // an arrow above a tray
+            body = '<path d="M10 2H14V10H19L12 17L5 10H10ZM2 15H5V19H19V15H22V22H2Z" fill="' + c + '"/>';
         } else if (name === "play") {
             body = '<path d="M4 2L21 12L4 22Z" fill="' + c + '"/>';
         } else if (name === "down") {
@@ -1163,7 +1164,7 @@ function drawIcon(gr, name, x, y, size, col) {
     if (img) {
         gr.DrawImage(img, x, y, size, size, 0, 0, img.Width, img.Height);
     } else { // no SVG support: a character instead
-        const chars = { info: "i", cog: "\u2699", heartfull: "\u2665", heart: "\u2661", bandcamp: "\u25CF", play: "\u25B6", down: "\u25BC" };
+        const chars = { info: "i", cog: "\u2699", heartfull: "\u2665", heart: "\u2661", bandcamp: "\u25CF", play: "\u25B6", down: "\u25BC", download: "\u2193" };
         gr.GdiDrawText(chars[name], fontArtist, col, x - 2, y - 2, size + 4, size + 4, FLAGS_BTN);
     }
 }
@@ -5053,7 +5054,9 @@ function updateColours() {
         // text on the selection of the URL box
         onUrlSel: luminance(accentDim) > 0.4 ? 0xFF000000 : 0xFFFFFFFF,
         // "good" green for status text drawn on the panel background
-        good: dark ? 0xFF81C784 : 0xFF2E7D32
+        good: dark ? 0xFF81C784 : 0xFF2E7D32,
+        busy: dark ? 0xFFFFB74D : 0xFFB26A00, // work in progress
+        bad: dark ? 0xFFE57373 : 0xFFC62828   // something failed
     };
     iconCache = {};
     logoCache = {}; // the placeholder logo takes its colour from the palette
@@ -5592,8 +5595,18 @@ function on_mouse_lbtn_up(x, y, mask) {
 }
 
 /**
+ * Duration shown on the row of a release: the total of its tracks that are still in the playlist.
+ * @param {Object} q - playlist entry
+ * @returns {string} "..." while the tracklist is loading, "n/a" when it could not be loaded
+ */
+function releaseDurationText(q) {
+    if (q.rel.info) return formatDuration(entryDuration(q));
+    return q.rel.error ? "n/a" : "...";
+}
+
+/**
  * Draws the Playlist tab: one row per release (artwork, title, artist, date and label, link to its Bandcamp page,
- * "Save offline" button, total duration; double click to expand or collapse) and below an expanded release its tracks (double click to play). The selected row is
+ * "Save offline" icon, total duration; double click to expand or collapse) and below an expanded release its tracks (double click to play). The selected row is
  * highlighted, the row being dragged is marked and a line shows where it would be dropped. Also records the rows
  * drawn (playlistLayout) for drag and drop.
  * @param {GdiGraphics} gr
@@ -5626,6 +5639,14 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
     playlistLayout.atEnd = endIdx >= rows.length;
     playlistLayout.endY = listY + viewH;
 
+    // the column of the release durations is as wide as the longest one, so that the icons line up beside it; a very
+    // narrow panel has no room for it
+    const longestDur = state.queue.reduce(function (longest, q) {
+        const t = releaseDurationText(q);
+        return t.length > longest.length ? t : longest;
+    }, "");
+    const durW = contentW >= 320 ? measureTextWidth(gr, longestDur, fontRelMeta) + 4 : 0;
+
     let nextY = listY;
     for (let idx = startIdx; idx < endIdx; idx++) {
         const row = rows[idx];
@@ -5650,18 +5671,15 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
             const isOpen = !!q.expanded;
             const isPlayingRel = playingEntry === q;
 
-            // on the right: link to the Bandcamp page, "Save offline" button, duration (the hit targets of the first two
+            // on the right: link to the Bandcamp page, "Save offline" icon, duration (the hit targets of the two icons
             // come before the one of the row, so they win over it)
-            const durW = contentW >= 360 ? 70 : 0; // a very narrow panel has no room for the duration
             const btnH = 26;
             const btnY = ry + Math.floor((rowH - btnH) / 2);
             const sb = saveButtonState(rel);
-            const saveLabel = sb.state === "save" ? (contentW >= 480 ? "Save offline" : "Save") : sb.text;
-            const saveW = measureTextWidth(gr, saveLabel, fontRelBtn) + 22;
-            const saveRect = { x: rightEdge - durW - 8 - saveW, y: btnY, w: saveW, h: btnH };
+            const saveRect = { x: rightEdge - durW - 8 - btnH, y: btnY, w: btnH, h: btnH };
             const saveKey = "save:" + row.ei;
             const isSaveHov = (hoveredKey === saveKey);
-            const bcRect = { x: saveRect.x - 8 - btnH, y: btnY, w: btnH, h: btnH };
+            const bcRect = { x: saveRect.x - 4 - btnH, y: btnY, w: btnH, h: btnH };
             const bcKey = "bandcamp:" + row.ei;
             hitTargets.push({ rect: bcRect, type: "bandcamp", key: bcKey, entry: q, rel: rel, label: "Bandcamp" });
             hitTargets.push({ rect: saveRect, type: "save", key: saveKey, entry: q, rel: rel, label: "Save" });
@@ -5687,19 +5705,12 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
             // tracklist once their row is shown)
             if (!rel.info && !rel.loading && !rel.error) queueFetch(rel);
             completeDetails(rel);
-            const durText = rel.info ? formatDuration(entryDuration(q)) : (rel.error ? "unavailable" : "...");
-            if (durW > 0) gr.GdiDrawText(durText, fontRelMeta, C.textDim, rightEdge - durW, ry, durW, rowH, FLAGS_RIGHT);
+            if (durW > 0) gr.GdiDrawText(releaseDurationText(q), fontRelMeta, C.textDim, rightEdge - durW, ry, durW, rowH, FLAGS_RIGHT);
 
-            // the button: "Save offline" -> "Saving 3/9" -> "Saved"
-            const isRetry = sb.state === "retry";
-            const btnFill = isRetry ? (isSaveHov ? 0xFF4A2A2A : 0xFF3A2222) :
-                (sb.state === "save" ? (isSaveHov ? 0xFF2E4A38 : C.ctrlBg2) : (sb.state === "saving" ? 0xFF1F3A2A : 0xFF1E2A22));
-            const btnLine = isRetry ? 0xFFB3343F : (sb.state === "save" ? (isSaveHov ? 0xFF81C784 : C.border2) : 0xFF2E6F40);
-            const btnText = isRetry ? 0xFFE57373 : (sb.state === "save" ? (isSaveHov ? 0xFFFFFFFF : C.textSoft) : 0xFF81C784);
-            gr.FillSolidRect(saveRect.x, saveRect.y, saveRect.w, saveRect.h, btnFill);
-            gr.DrawRect(saveRect.x, saveRect.y, saveRect.w, saveRect.h, 1, btnLine);
-            gr.GdiDrawText(saveLabel, fontRelBtn, btnText, saveRect.x, saveRect.y, saveRect.w, saveRect.h, FLAGS_BTN);
-
+            // the colour of the icon tells the state, its tooltip has the text: "Save offline" -> "Saving 3/9" -> "Saved"
+            const saveCol = sb.state === "retry" ? C.bad : (sb.state === "saving" ? C.busy : (sb.state === "saved" ? C.good : C.textDim));
+            const canClick = sb.state === "save" || sb.state === "retry";
+            drawIcon(gr, "download", saveRect.x + 3, saveRect.y + 3, btnH - 6, isSaveHov && canClick ? C.textStrong : saveCol);
             drawIcon(gr, "bandcamp", bcRect.x + 3, bcRect.y + 3, btnH - 6, hoveredKey === bcKey ? C.accent : C.textDim);
 
             // expand / collapse arrow, then the title, the artist, and the date and label below each other
@@ -5721,6 +5732,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
             }
             if (cut) addTip({ x: textX, y: ry, w: textW, h: rowH }, lines.map(function (l) { return l.text; }));
             addTip(bcRect, ["Open on Bandcamp"]);
+            addTip(saveRect, [sb.text]);
             continue;
         }
 
@@ -5761,11 +5773,11 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
         // duration on the right ("n/a" when Bandcamp offers no stream; "failed - retry" when the download failed or
         // the file of a saved release is missing)
         const canRetry = !!(rel.failed && rel.failed[row.idx]) || (!playable && isSaved(rel) && !item.file);
-        let durW = 48;
+        let trackDurW = 48;
         if (canRetry) {
-            durW = 92;
+            trackDurW = 92;
             const rk = "retrytrack:" + row.ei + ":" + row.idx;
-            const rr = { x: rightEdge - durW, y: ry + Math.floor((TRACK_ROW_H - 20) / 2), w: durW, h: 20 };
+            const rr = { x: rightEdge - trackDurW, y: ry + Math.floor((TRACK_ROW_H - 20) / 2), w: trackDurW, h: 20 };
             hitTargets.unshift({ rect: rr, type: "retrytrack", key: rk, entry: q, rel: rel, idx: row.idx, label: "Retry" }); // wins over the row
             const rh = hoveredKey === rk;
             gr.FillSolidRect(rr.x, rr.y, rr.w, rr.h, rh ? 0xFF4A2A2A : 0xFF3A2222);
@@ -5776,12 +5788,12 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
                 playable ? formatDuration(item.duration) : "n/a",
                 fontHistSub,
                 C.textFaint,
-                rightEdge - durW, ry, durW, TRACK_ROW_H,
+                rightEdge - trackDurW, ry, trackDurW, TRACK_ROW_H,
                 FLAGS_RIGHT
             );
         }
 
-        const textRight = rightEdge - durW - 6;
+        const textRight = rightEdge - trackDurW - 6;
         let cursorX = numX + numW + 4;
         const titleCol = !playable ? C.textMuted : (isCur ? C.accent : C.textStrong);
 
@@ -5975,7 +5987,7 @@ function drawReleaseGrid(gr, pad, listY, listW, availH, hoveredKey) {
             entries: lv.entries,
             banner: null,
             emptyMsg: state.filterText && state.library.length > 0 ? "No saved release matches \"" + state.filterText + "\"" :
-                "No saved releases yet. In the Playlist tab, click \"Save offline\" on a release."
+                "No saved releases yet. In the Playlist tab, click the download icon of a release."
         });
         return;
     }
