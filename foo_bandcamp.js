@@ -1,10 +1,10 @@
 // ==PREPROCESSOR==
 // @name "foo_bandcamp"
-// @version "1.1"
+// @version "1.2"
 // @author "damsmcfly"
 // ==/PREPROCESSOR==
 
-// foo_bandcamp 1.1: Bandcamp release browser for JSplitter (foobar2000).
+// foo_bandcamp 1.2: Bandcamp release browser for JSplitter (foobar2000).
 // https://github.com/damsmcfly/foo_bandcamp
 // MIT License, Copyright (c) 2026 damsmcfly.
 //
