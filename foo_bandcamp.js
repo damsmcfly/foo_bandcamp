@@ -147,7 +147,8 @@ let state = {
     selCaret: null,       // row reached last with the keyboard or the mouse: Up / Down start from it
     urlHistory: [],       // last pages loaded successfully, newest first: [{ url, title }] (at most URL_HISTORY_MAX)
     histOpen: false,      // the history list is unrolled above the URL box (while the box has focus)
-    histHover: -1,        // history row picked with the Up / Down keys, -1 = none
+    histHover: -1,        // row of the history / the search results picked with the Up / Down keys, -1 = none
+    search: null,         // search of the words in the URL box: { text, status ("loading" / "ready" / "failed"), rows, pickFirst }, null = none
     dragCand: null,       // mouse button pressed on a row: a drag may start
     drag: null,           // drag in progress: { src, before }
     sbDrag: null,         // the thumb of the scrollbar is being dragged: { grab (from its top to the mouse), y }
@@ -211,7 +212,7 @@ let pendingTimer = null;
 let httpTasks = {}; // task id -> callback(ok, text, status)
 let discogsBtnRect = { x: 0, y: 0, w: 84, h: 22, visible: false };
 let mbBtnRect = { x: 0, y: 0, w: 84, h: 22, visible: false };       // header: MusicBrainz search of the release
-let histRect = { x: 0, y: 0, w: 0, h: 0, visible: false };          // history list unrolled above the URL box
+let histRect = { x: 0, y: 0, w: 0, h: 0, count: 0, visible: false }; // list (history or search results) unrolled above the URL box, and its rows
 let filterRect = { x: 0, y: 0, w: 0, h: 20, visible: false };       // tab bar of the grids: the filter box
 let filterClearRect = { x: 0, y: 0, w: 0, h: 20 };                  // its "x"
 let resumeBtnRect = { x: 0, y: 0, w: 0, h: FOOT_H, visible: false }; // footer: resume where playback stopped
@@ -538,6 +539,7 @@ function urlSetText(text, caret) {
     state.urlCaret = Math.max(0, Math.min(text.length, caret));
     state.urlAnchor = state.urlCaret;
     state.hoveredTarget = null;
+    searchTextChanged();
     window.Repaint();
 }
 
@@ -708,7 +710,7 @@ function drawUrlBox(gr, x, y, w, h) {
         urlLayout = null;
         state.urlStart = 0;
         if (!focused) {
-            gr.GdiDrawText("Artist or label Bandcamp URL", fontFeedBtn, C.textMuted, textX, y, innerW, h, FLAGS_LEFT_ELLIPSIS);
+            gr.GdiDrawText("Search Bandcamp, or enter an address", fontFeedBtn, C.textMuted, textX, y, innerW, h, FLAGS_LEFT_ELLIPSIS);
         }
     } else {
         const caret = Math.min(state.urlCaret, text.length);
@@ -776,7 +778,7 @@ function requestKeyboardInput() {
 
 /**
  * foobar callback: a character was typed. Edits the URL text while the box has focus; typing replaces
- * the selection. Enter: leave the box. Esc: clear the text (or leave the box if already empty).
+ * the selection. Enter: load the page, or search the words. Esc: clear the text (or leave the box if already empty).
  * Ctrl+A selects all, Ctrl+C / Ctrl+X copy / cut the selection, Ctrl+V pastes,
  * Ctrl+Backspace deletes the previous word.
  * @param {number} code - character code
@@ -794,17 +796,11 @@ function on_char(code) {
     } else if (code === 127) { // Ctrl+Backspace
         if (!urlHasSelection() && c > 0) state.urlAnchor = urlWordLeft(c);
         if (urlHasSelection()) urlReplaceSelection("");
-    } else if (code === 13) { // Enter: load the page (or the history row picked with Up / Down)
-        if (urlHistoryShown() && state.histHover >= 0) {
-            pickUrlHistory(state.histHover);
-            return true;
-        }
-        state.histOpen = false;
-        state.urlFocused = false;
-        window.Repaint();
-        loadBandcamp();
-    } else if (code === 27) { // Esc: roll the history up first
-        if (urlHistoryShown()) {
+    } else if (code === 13) { // Enter: load the page or search the words (or use the row picked with Up / Down)
+        if (urlListShown() && state.histHover >= 0) pickUrlListRow(state.histHover);
+        else submitUrlBox();
+    } else if (code === 27) { // Esc: roll the list up first
+        if (urlListShown()) {
             state.histOpen = false;
             state.histHover = -1;
             window.Repaint();
@@ -864,14 +860,15 @@ function urlKeyDown(vkey) {
     } else if (vkey === 46) { // Delete
         if (!urlHasSelection() && c < t.length) state.urlAnchor = ctrl ? urlWordRight(c) : c + 1;
         if (urlHasSelection()) urlReplaceSelection("");
-    } else if ((vkey === 38 || vkey === 40) && state.urlHistory.length > 0) { // Up / Down: walk the history list
-        const n = Math.min(state.urlHistory.length, URL_HISTORY_MAX);
+    } else if ((vkey === 38 || vkey === 40) && (state.search || state.urlHistory.length > 0)) { // Up / Down: walk the list
+        const n = histRect.visible ? histRect.count : 0; // rows that fit in the panel
         if (!state.histOpen) {
             state.histOpen = true;
             state.histHover = -1;
+        } else if (n > 0) {
+            if (vkey === 40) state.histHover = Math.min(n - 1, state.histHover + 1);
+            else state.histHover = state.histHover < 0 ? n - 1 : Math.max(0, state.histHover - 1); // from the box: the row just above it
         }
-        if (vkey === 40) state.histHover = state.histHover < 0 ? n - 1 : Math.max(0, state.histHover - 1); // the list unrolls upwards
-        else state.histHover = state.histHover < 0 ? 0 : Math.min(n - 1, state.histHover + 1);
         window.Repaint();
     }
     return true;
@@ -889,9 +886,10 @@ function urlMouseDown(x, y, mask) {
     if (!urlRect.visible || !pointInRect(x, y, urlRect)) return;
 
     state.urlFocused = true;
-    state.histOpen = true; // a click in the box unrolls the history of loaded pages
+    state.histOpen = true; // a click in the box unrolls the history of loaded pages, or the search results
     state.histHover = -1;
     requestKeyboardInput();
+    searchTextChanged(); // words left in the box
 
     if (state.urlText && pointInRect(x, y, urlClearRect)) {
         urlSetText("", 0);
@@ -979,6 +977,304 @@ function on_focus(is_focused) {
         state.filterFocused = false;
         window.Repaint();
     }
+}
+
+
+// ===================== Bandcamp search =====================
+
+// Words typed in the URL box are searched on Bandcamp, with the request that the search box of its site sends.
+// It is not a documented service: the answer is checked, and everything about addresses (typing or pasting
+// one, the history, a bare artist name + Enter) works without it.
+const SEARCH_URL = "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic";
+const SEARCH_DELAY_MS = 350;        // pause in the typing before the search starts
+const SEARCH_TIMEOUT_MS = 10000;    // no answer after this long: the search failed
+const SEARCH_MAX_FAILS = 2;         // failures in a row after which typing no longer searches...
+const SEARCH_PAUSE_MS = 5 * 60000;  // ...for this long (Enter still tries)
+const SEARCH_ROW_H = 36;
+const SEARCH_LIMITS = { b: 5, a: 4, t: 2 }; // results shown: artists / labels, albums, tracks
+
+let searchTimer = null;
+let searchToken = 0;
+let searchFails = 0;
+let searchPausedUntil = 0;
+let searchCache = {};   // lower case words -> results
+let listPickedAt = 0;   // when a row of the list above the URL box was clicked
+
+/**
+ * Is a text of the URL box words to search, and not an address (complete or being typed)?
+ * @param {string} text
+ * @returns {boolean}
+ */
+function isSearchText(text) {
+    const t = String(text || "").trim();
+    if (t.length < 2 || /^https?:/i.test(t) || /^[^\s\/]+\//.test(t)) return false;
+    return !/^[^\s\/.]+(\.[^\s\/.]+)*\.[a-z]{2,}$/i.test(t);
+}
+
+/**
+ * Is a text a single word that can be the name of a Bandcamp address (name.bandcamp.com)?
+ * @param {string} text
+ * @returns {boolean}
+ */
+function isBareName(text) {
+    return /^[a-z0-9][a-z0-9-]*$/i.test(String(text || "").trim());
+}
+
+/**
+ * The text of the URL box changed: forgets the results of other words and, after a short pause, searches the new ones.
+ */
+function searchTextChanged() {
+    const text = state.urlText.trim();
+    if (state.search && state.search.text === text) return;
+    if (searchTimer) {
+        window.ClearTimeout(searchTimer);
+        searchTimer = null;
+    }
+    searchToken++; // an answer still to come is about other words
+    if (!state.urlFocused || !isSearchText(text)) {
+        state.search = null;
+        return;
+    }
+    if (Date.now() < searchPausedUntil) {
+        state.search = null;
+        return;
+    }
+    // the previous results stay visible until the new ones arrive
+    state.search = { text: text, status: "loading", rows: state.search ? state.search.rows : [], pickFirst: false };
+    state.histOpen = true;
+    state.histHover = -1;
+    searchTimer = window.SetTimeout(function () {
+        searchTimer = null;
+        runSearch(text);
+    }, SEARCH_DELAY_MS);
+}
+
+/**
+ * Asks Bandcamp for some words and shows the answer, if the box still holds them.
+ * @param {string} text
+ */
+function runSearch(text) {
+    const token = ++searchToken;
+    const key = text.toLowerCase();
+    let answered = false;
+    const finish = function (rows) { // null = the search failed
+        if (answered) return;
+        answered = true;
+        if (rows) {
+            searchFails = 0;
+            searchPausedUntil = 0;
+            if (Object.keys(searchCache).length >= 50) searchCache = {};
+            searchCache[key] = rows;
+        } else if (++searchFails >= SEARCH_MAX_FAILS) {
+            searchPausedUntil = Date.now() + SEARCH_PAUSE_MS;
+        }
+        const s = state.search;
+        if (token !== searchToken || !s || s.text !== text) return;
+        s.status = rows ? "ready" : "failed";
+        s.rows = rows || [];
+        state.histHover = (s.pickFirst && s.rows.length > 0) ? 0 : -1;
+        state.hoveredTarget = null;
+        window.Repaint();
+    };
+
+    if (Object.prototype.hasOwnProperty.call(searchCache, key)) {
+        finish(searchCache[key]);
+        return;
+    }
+    window.SetTimeout(function () { finish(null); }, SEARCH_TIMEOUT_MS);
+    try {
+        httpPostJson(SEARCH_URL, { search_text: text, search_filter: "", full_page: false, fan_id: null }, function (ok, body) {
+            const rows = ok ? parseSearchResults(body) : null;
+            if (!rows) console.log("Bandcamp panel: the search gave no usable answer");
+            finish(rows);
+        });
+    } catch (e) {
+        console.log("Bandcamp panel search error:", e);
+        finish(null);
+    }
+}
+
+/**
+ * Reads the answer of the Bandcamp search: artists and labels first, then albums, then tracks.
+ * @param {string} body
+ * @returns {Object[]|null} [{ kind: "b" | "a" | "t", name, sub, url, artist, artUrl, thumb }], null when the
+ *                          answer is not in the expected form
+ */
+function parseSearchResults(body) {
+    let list = null;
+    try {
+        list = JSON.parse(body).auto.results;
+    } catch (e) {}
+    if (!Array.isArray(list)) return null;
+
+    const found = { b: [], a: [], t: [] };
+    let known = 0; // results that are understood; fans are, but they are not shown
+    list.forEach(function (r) {
+        if (!r) return;
+        if (r.type === "f") known++;
+        const kind = r.type;
+        if (kind !== "b" && kind !== "a" && kind !== "t") return;
+        const url = String((kind === "b" ? r.item_url_root : r.item_url_path) || "").split(/[?#]/)[0];
+        const name = cleanMetaString(r.name);
+        if (!name || !/^https?:\/\/[^\/\s]+\.[^\/\s]+/i.test(url)) return;
+        if (kind !== "b" && !/\/(album|track)\//i.test(url)) return;
+        known++;
+        if (found[kind].length >= SEARCH_LIMITS[kind]) return;
+        const artist = cleanMetaString(r.band_name);
+        let sub;
+        if (kind === "b") {
+            sub = [r.is_label ? "Label" : "Artist", cleanMetaString(r.location), cleanMetaString(r.genre_name)]
+                .filter(function (s) { return !!s; }).join("  \u00B7  ");
+        } else {
+            const album = kind === "t" ? cleanMetaString(r.album_name) : "";
+            sub = (kind === "a" ? "Album" : "Track") + (artist ? " by " + artist : "") + (album ? ", on " + album : "");
+        }
+        const artUrl = (kind !== "b" && r.art_id) ? artUrlFromId(r.art_id) : "";
+        const img = String(r.img || "");
+        found[kind].push({
+            kind: kind, name: name, sub: sub, url: url, artist: artist, artUrl: artUrl,
+            thumb: kind === "b" ? (/^https:\/\/f4\.bcbits\.com\/img\//i.test(img) ? img : "") : artUrl.replace(/_\d+\.jpg$/, "_3.jpg") // 3 = 100 x 100 px
+        });
+    });
+    if (list.length > 0 && known === 0) return null; // the results no longer look like they did
+    return found.b.concat(found.a, found.t);
+}
+
+/**
+ * Are the search results (or "Searching...", or the reason why there are none) unrolled above the URL box?
+ * @returns {boolean}
+ */
+function searchListShown() {
+    return state.urlFocused && state.histOpen && !!state.search;
+}
+
+/**
+ * Is a list (search results or history) unrolled above the URL box?
+ * @returns {boolean}
+ */
+function urlListShown() {
+    return searchListShown() || urlHistoryShown();
+}
+
+/**
+ * Uses a row of the list above the URL box.
+ * @param {number} i
+ */
+function pickUrlListRow(i) {
+    listPickedAt = Date.now();
+    if (searchListShown()) pickSearchResult(i);
+    else pickUrlHistory(i);
+}
+
+/**
+ * Loads the page of an artist / label that was found, or adds the album / track to the playlist.
+ * @param {number} i - index in state.search.rows
+ */
+function pickSearchResult(i) {
+    const r = state.search.rows[i];
+    if (!r) return;
+    state.histOpen = false;
+    state.histHover = -1;
+    state.hoveredTarget = null;
+    if (r.kind === "b") {
+        state.urlFocused = false;
+        const base = normalizeBandcampUrl(r.url);
+        urlSetText(base, base.length);
+        loadBandcamp();
+        return;
+    }
+    const same = findAnywhere(r.url);
+    const loaded = state.releases.filter(function (x) { return x.url === r.url; })[0]; // the object that is already in use, if any
+    addToQueue(same ? same.rel : (libFind(r.url) || loaded || {
+        url: r.url, title: r.name, artist: r.artist, type: r.kind === "t" ? "track" : "album",
+        artUrl: r.artUrl, info: null, loading: false, error: ""
+    }));
+}
+
+/**
+ * Enter or GO: loads the address (or the bare artist name) of the URL box. Words are searched: the first
+ * result is highlighted, and Enter once more uses it.
+ */
+function submitUrlBox() {
+    const text = state.urlText.trim();
+    if (!isSearchText(text) || isBareName(text)) {
+        state.histOpen = false;
+        state.urlFocused = false;
+        window.Repaint();
+        loadBandcamp();
+        return;
+    }
+    state.urlFocused = true;
+    state.histOpen = true;
+    state.histHover = -1;
+    requestKeyboardInput();
+    const s = state.search;
+    if (s && s.text === text && s.status === "ready") {
+        if (s.rows.length > 0) state.histHover = 0;
+    } else {
+        const waiting = !!s && s.text === text && s.status === "loading" && !searchTimer; // already asked
+        state.search = { text: text, status: "loading", rows: [], pickFirst: true };
+        if (searchTimer) {
+            window.ClearTimeout(searchTimer);
+            searchTimer = null;
+        }
+        if (!waiting) runSearch(text);
+    }
+    window.Repaint();
+}
+
+/**
+ * Draws the search results, unrolled upwards from the URL box over the rest of the panel: picture, name, then
+ * what it is (artist or label with its city and genre, album, track).
+ * @param {GdiGraphics} gr
+ * @param {string|null} hoveredKey
+ */
+function drawSearchList(gr, hoveredKey) {
+    const s = state.search;
+    const maxRows = Math.floor((urlRect.y - 6) / SEARCH_ROW_H);
+    if (maxRows <= 0) return;
+    const n = Math.min(s.rows.length, maxRows);
+    const w = Math.max(urlRect.w, Math.min(400, window.Width - 20));
+    const h = Math.max(1, n) * SEARCH_ROW_H + 2;
+    histRect.x = Math.max(0, Math.min(urlRect.x, window.Width - 10 - w)); // a narrow panel: it starts left of the box
+    histRect.y = urlRect.y - h - 1;
+    histRect.w = w;
+    histRect.h = h;
+    histRect.count = n;
+    histRect.visible = true;
+
+    gr.FillSolidRect(histRect.x, histRect.y, w, h, C.bg);
+    gr.DrawRect(histRect.x, histRect.y, w, h, 1, C.border3);
+    const targets = [];
+    if (n === 0) {
+        const msg = s.status === "loading" ? "Searching Bandcamp..." :
+            (s.status === "failed" ? "The search isn't available. Enter an address instead." : "Nothing found on Bandcamp");
+        gr.GdiDrawText(msg, fontFeedBtn, C.textDim, histRect.x + 9, histRect.y + 1, w - 18, SEARCH_ROW_H, FLAGS_LEFT_ELLIPSIS);
+    }
+    const pic = SEARCH_ROW_H - 6;
+    for (let i = 0; i < n; i++) {
+        const r = s.rows[i];
+        const rect = { x: histRect.x + 1, y: histRect.y + 1 + i * SEARCH_ROW_H, w: w - 2, h: SEARCH_ROW_H };
+        const key = "search:" + i;
+        targets.push({ rect: rect, type: "search", key: key, index: i, value: "", label: "Search result" });
+        const isHov = hoveredKey === key || state.histHover === i;
+        gr.FillSolidRect(rect.x, rect.y, rect.w, rect.h, isHov ? C.hoverFill : (i % 2 === 0 ? C.ctrlBg : C.bg));
+        const img = getThumb(r.thumb, pic);
+        if (img) gr.DrawImage(img, rect.x + 3, rect.y + 3, pic, pic, 0, 0, img.Width, img.Height);
+        else gr.FillSolidRect(rect.x + 3, rect.y + 3, pic, pic, C.ctrlBg2);
+
+        const tx = rect.x + 3 + pic + 8;
+        let right = rect.x + rect.w - 8;
+        if (r.kind !== "b" && isHov) { // what a click does, when it is not to load a page
+            const label = "Add to playlist";
+            const lw = measureTextWidth(gr, label, fontFeedBtn);
+            gr.GdiDrawText(label, fontFeedBtn, C.accent, right - lw, rect.y, lw, rect.h, FLAGS_LEFT_ELLIPSIS);
+            right -= lw + 10;
+        }
+        gr.GdiDrawText(r.name, fontHistMain, C.textStrong, tx, rect.y + 2, right - tx, 17, FLAGS_LEFT_ELLIPSIS);
+        gr.GdiDrawText(r.sub, fontFeedBtn, C.textDim, tx, rect.y + 18, right - tx, 15, FLAGS_LEFT_ELLIPSIS);
+    }
+    hitTargets = targets.concat(hitTargets); // drawn over everything else: hit first
 }
 
 
@@ -1356,6 +1652,21 @@ function cleanupThumbs() {
  */
 function httpGet(url, cb) {
     const id = utils.HTTPRequestAsync(0, url, HTTP_HEADERS);
+    httpTasks[id] = cb;
+}
+
+/**
+ * Starts an asynchronous POST request with a JSON body. Throws if the component cannot send it.
+ * @param {string} url
+ * @param {Object} data
+ * @param {function(boolean, string, number)} cb - see httpGet
+ */
+function httpPostJson(url, data, cb) {
+    const headers = JSON.stringify({ "User-Agent": HTTP_HEADERS.replace(/^User-Agent:\s*/, ""), "Content-Type": "application/json" });
+    const body = JSON.stringify(data).replace(/[\u007F-\uFFFF]/g, function (ch) { // plain ASCII, whatever encoding is sent
+        return "\\u" + ("0000" + ch.charCodeAt(0).toString(16)).slice(-4);
+    });
+    const id = utils.HTTPRequestAsync(1, url, headers, body);
     httpTasks[id] = cb;
 }
 
@@ -2093,7 +2404,7 @@ function removeUrlHistory(i) {
  * @returns {boolean}
  */
 function urlHistoryShown() {
-    return state.urlFocused && state.histOpen && state.urlHistory.length > 0;
+    return state.urlFocused && state.histOpen && !state.search && state.urlHistory.length > 0;
 }
 
 /**
@@ -2103,7 +2414,6 @@ function urlHistoryShown() {
  * @param {string|null} hoveredKey
  */
 function drawUrlHistory(gr, hoveredKey) {
-    histRect.visible = false;
     if (!urlHistoryShown() || !urlRect.visible) return;
     const rowH = 22;
     const maxRows = Math.floor((urlRect.y - 6) / rowH);
@@ -2115,6 +2425,7 @@ function drawUrlHistory(gr, hoveredKey) {
     histRect.y = urlRect.y - h - 1;
     histRect.w = w;
     histRect.h = h;
+    histRect.count = n;
     histRect.visible = true;
 
     gr.FillSolidRect(histRect.x, histRect.y, w, h, C.bg);
@@ -5649,7 +5960,7 @@ function getDisplay() {
     const rel = p ? p.rel : getSelectedRelease();
     if (!rel) {
         d.title = state.loadingPage ? "Loading releases..." :
-            (state.releases.length ? "Select a release" : "Enter a Bandcamp URL and press GO");
+            (state.releases.length ? "Select a release" : "Search for an artist or label, or enter an address");
         return d;
     }
 
@@ -6275,12 +6586,13 @@ function on_mouse_leave() {
  * @param {number} y
  */
 function on_mouse_lbtn_up(x, y, mask) {
-    if (histRect.visible && urlHistoryShown() && pointInRect(x, y, histRect)) {
+    if (histRect.visible && urlListShown() && pointInRect(x, y, histRect)) {
         const h = findHitTarget(x, y);
-        if (h && h.type === "history") pickUrlHistory(h.index);
+        if (h && (h.type === "history" || h.type === "search")) pickUrlListRow(h.index);
         else if (h && h.type === "historydel") removeUrlHistory(h.index);
         return;
     }
+    if (Date.now() - listPickedAt < 400) return; // second click of a double click on a row of that list, which is gone now
     if (state.urlDragging) { // end of a drag selection started in the URL box
         state.urlDragging = false;
         return;
@@ -6388,7 +6700,7 @@ function on_mouse_lbtn_up(x, y, mask) {
     }
 
     if (goBtnRect.visible && pointInRect(x, y, goBtnRect)) {
-        loadBandcamp();
+        submitUrlBox();
         return;
     }
 
@@ -6884,7 +7196,7 @@ function drawReleaseGrid(gr, pad, listY, listW, availH, hoveredKey) {
         banner: state.headerImg,
         emptyMsg: state.loadingPage ? "Loading releases..." :
             (state.filterText && state.releases.length > 0 ? "No release matches \"" + state.filterText + "\"" :
-                "Enter an artist or label Bandcamp URL below and press GO.")
+                "Search for an artist or label below, or enter a Bandcamp address.")
     });
 }
 
@@ -7918,8 +8230,10 @@ function on_paint(gr) {
 
     drawUndoBar(gr, hoveredKey);
 
-    // the history of the URL box, over everything else, then the tooltip
-    drawUrlHistory(gr, hoveredKey);
+    // the history or the search results of the URL box, over everything else, then the tooltip
+    histRect.visible = false;
+    if (searchListShown() && urlRect.visible) drawSearchList(gr, hoveredKey);
+    else drawUrlHistory(gr, hoveredKey);
     drawTip(gr);
 }
 
@@ -7945,7 +8259,7 @@ function addTip(rect, lines, isHelp) {
  */
 function updateTip(x, y) {
     let t = null;
-    if (!(histRect.visible && urlHistoryShown() && pointInRect(x, y, histRect))) {
+    if (!(histRect.visible && urlListShown() && pointInRect(x, y, histRect))) {
         for (let i = tipTargets.length - 1; i >= 0; i--) {
             if (pointInRect(x, y, tipTargets[i].rect)) {
                 t = tipTargets[i];
@@ -8015,7 +8329,7 @@ function drawTip(gr) {
  */
 function on_mouse_lbtn_down(x, y, mask) {
     hideTip();
-    if (histRect.visible && urlHistoryShown() && pointInRect(x, y, histRect)) return; // a history row: picked on button up
+    if (histRect.visible && urlListShown() && pointInRect(x, y, histRect)) return; // a history row: picked on button up
     if (urlRect.visible && pointInRect(x, y, urlRect)) {
         state.filterFocused = false;
         urlMouseDown(x, y, mask);
@@ -8341,6 +8655,7 @@ function setExpanded(q, open) {
  * @param {number} mask
  */
 function on_mouse_lbtn_dblclk(x, y, mask) {
+    if (Date.now() - listPickedAt < 400) return; // it began on a row of the list above the URL box
     if (urlRect.visible && pointInRect(x, y, urlRect)) {
         urlDblClick(x, y, mask);
         return;
