@@ -104,6 +104,7 @@ const CONFIG_FILE = STATE_DIR + "config.json";
 const RELEASES_FILE = STATE_DIR + "releases.json";
 const SAVE_PARALLEL = 2; // tracks downloaded at the same time when a release is saved
 const QUEUE_FILE = STATE_DIR + "playlist.json"; // the releases of the Playlist tab, in the order they were added
+const NEWS_FILE = STATE_DIR + "new-releases.json"; // what is known of the releases of the favorites, and which are new
 const FAVORITES_FILE = STATE_DIR + "favorites.json"; // the artist / label pages of the Favorites tab
 
 let state = {
@@ -124,6 +125,9 @@ let state = {
     library: [],          // releases saved to the local library (their tracks are files in MUSIC_DIR)
     libScroll: 0,         // first visible row of the local library grid
     favorites: [],        // favorite artist / label pages: [{ url, title, artist, artUrl }] (artist = the address, second line of the tile)
+    favAutoCheck: true,   // look for new releases of the favorites once a day (Settings)
+    newUrls: {},          // url -> true: releases of the loaded page that are new since the last visit (favorites)
+    pageKeys: null,       // { url, keys }: the releases of the page loaded last, for a page that becomes a favorite
     favScroll: 0,         // first visible row of the favorites grid
     selRel: null,         // release clicked in the grid / expanded in the playlist: what the header shows when idle
     gridSelList: [],      // releases highlighted in the grids (click, Ctrl / Shift + click); a click beside the tiles clears them
@@ -208,6 +212,8 @@ let tipKey = null;
 let sortBtnRect = { x: 0, y: 0, w: 120, h: 20, visible: false };      // toolbar of the grids, right: the sort menu
 let bcBtnRect = { x: 0, y: 0, w: 72, h: 22, visible: false };       // header: the release's Bandcamp page
 let settingsBtnRect = { x: 0, y: 0, w: 60, h: FOOT_H, visible: false }; // footer, bottom left
+let newsBtnRect = { x: 0, y: 0, w: 0, h: 20, visible: false };         // toolbar of the favorites: menu of the new releases
+let checkBtnRect = { x: 0, y: 0, w: 0, h: 20, visible: false };        // toolbar of the favorites: check now
 let openFolderRect = { x: 0, y: 0, w: 120, h: 20, visible: false };    // toolbar of the saved releases: open the library folder
 let tabRects = []; // [{x, y, w, h, id}] of the tabs
 let gridInfo = null; // { rowsVisible, totalRows, maxScroll } of the grid drawn last, null when the grid is not shown
@@ -1480,7 +1486,7 @@ function parseReleaseGrid(html, origin, defaultArtist) {
     let labelHits = 0;   // links with the ?label=<id> parameter Bandcamp puts on label pages
     let foreignHits = 0; // releases hosted on another artist's own site
 
-    const add = function (pageUrl, title, artist, artId, type, dateStr) {
+    const add = function (pageUrl, title, artist, artId, type, dateStr, itemId) {
         const url = absoluteUrl(pageUrl, origin);
         if (!url || seen[url] || !/\/(album|track)\//i.test(url)) return;
         seen[url] = true;
@@ -1489,6 +1495,7 @@ function parseReleaseGrid(html, origin, defaultArtist) {
         const ym = String(dateStr || "").match(/\b(19\d\d|20\d\d)\b/);
         list.push({
             year: ym ? ym[1] : "",
+            id: itemId || "", // "album-123": stays the same when the address changes
             url: url,
             title: cleanMetaString(title) || "(untitled)",
             artist: cleanMetaString(artist) || defaultArtist || "",
@@ -1506,7 +1513,8 @@ function parseReleaseGrid(html, origin, defaultArtist) {
             const items = JSON.parse(decodeAttr(cm[1]));
             for (let i = 0; i < items.length; i++) {
                 const it = items[i];
-                if (it) add(it.page_url, it.title, it.artist || it.band_name, it.art_id, it.type, it.release_date || it.publish_date || it.releasedate || it.year);
+                if (it) add(it.page_url, it.title, it.artist || it.band_name, it.art_id, it.type, it.release_date || it.publish_date || it.releasedate || it.year,
+                    it.id ? (it.type || "album") + "-" + it.id : "");
             }
         } catch (e) {
             console.log("Bandcamp panel client-items parse error:", e);
@@ -1528,7 +1536,8 @@ function parseReleaseGrid(html, origin, defaultArtist) {
             title = tm[1].replace(/<span[\s\S]*?<\/span>/gi, " ").replace(/<[^>]+>/g, " ");
         }
         const im = body.match(/\/img\/a(\d+)_/);
-        add(hm[1], title, artist, im ? im[1] : "", "", "");
+        const idm = m[0].match(/^<li\b[^>]*\bdata-item-id="([^"]+)"/i);
+        add(hm[1], title, artist, im ? im[1] : "", "", "", idm ? idm[1] : "");
     }
 
     // label page or artist page? A label lists releases of other artists (their own sites, the ?label= parameter,
@@ -1796,6 +1805,7 @@ function saveConfig() {
             history: state.urlHistory,
             tileSize: state.tileSize,
             headerHeight: state.headerHeight,
+            favAutoCheck: state.favAutoCheck,
             resume: state.resume
         }, null, 2));
     } catch (e) {
@@ -1839,6 +1849,7 @@ function loadSavedState() {
             if (d.sortAll === "auto" || d.sortAll === "name" || d.sortAll === "artist" || d.sortAll === "date") state.sortAll = d.sortAll;
             if (d.sortLib === "name" || d.sortLib === "artist" || d.sortLib === "date") state.sortLib = d.sortLib;
             if (typeof d.indexThreshold === "number" && d.indexThreshold >= 0 && d.indexThreshold <= 99999) state.indexThreshold = Math.floor(d.indexThreshold);
+            if (typeof d.favAutoCheck === "boolean") state.favAutoCheck = d.favAutoCheck;
             if (typeof d.tileSize === "number" && d.tileSize >= 60 && d.tileSize <= 300) state.tileSize = Math.round(d.tileSize);
             if (typeof d.headerHeight === "number" && d.headerHeight >= 60 && d.headerHeight <= 200) state.headerHeight = Math.round(d.headerHeight);
             if (d.resume && typeof d.resume.url === "string" && typeof d.resume.idx === "number") {
@@ -1954,10 +1965,28 @@ function loadBandcamp() {
     const token = ++state.pageToken;
     showStatusNotice("Loading " + base.replace(/^https?:\/\//, "") + " ...");
 
+    fetchCatalogue(base, function (list, title, ok, status) {
+        if (token !== state.pageToken) return;
+        state.loadingPage = false;
+        if (list.length === 0) {
+            showStatusNotice(ok ? "No releases found on this page" : "Couldn't load page (HTTP " + (status || "error") + ")");
+            window.Repaint();
+            return;
+        }
+        applyReleases(base, title, list);
+    });
+}
+
+/**
+ * Reads the list of releases of an artist or label page: its /music page, else its root page.
+ * @param {string} base - e.g. https://artist.bandcamp.com
+ * @param {function(Object[], string, boolean, number)} cb - (list, page title, ok, HTTP status); the list is empty when
+ *        nothing was found, and has the properties kind, headerUrl and bandPhoto
+ */
+function fetchCatalogue(base, cb) {
     const candidates = [base + "/music", base];
     const attempt = function (i) {
         httpGet(candidates[i], function (ok, text, status) {
-            if (token !== state.pageToken) return;
             let list = [];
             let title = "";
             if (ok) {
@@ -1967,17 +1996,8 @@ function loadBandcamp() {
                 list.headerUrl = parseHeaderUrl(text, base);
                 list.bandPhoto = parseBandPhoto(text, base);
             }
-            if (list.length === 0 && i + 1 < candidates.length) {
-                attempt(i + 1);
-                return;
-            }
-            state.loadingPage = false;
-            if (list.length === 0) {
-                showStatusNotice(ok ? "No releases found on this page" : "Couldn't load page (HTTP " + (status || "error") + ")");
-                window.Repaint();
-                return;
-            }
-            applyReleases(base, title, list);
+            if (list.length === 0 && i + 1 < candidates.length) attempt(i + 1);
+            else cb(list, title, ok, status);
         });
     };
     attempt(0);
@@ -2000,6 +2020,7 @@ function applyReleases(base, title, list) {
     loadHeaderImage(list.headerUrl || "");
     state.bandPhoto = list.bandPhoto || "";
     refreshFavorite(base, title, state.bandPhoto);
+    noteVisit(base, list);
     state.releases = list.map(function (r) {
         const q = queueFind(r.url);
         return q ? q.rel : (libFind(r.url) || r); // a saved release plays from its files
@@ -2648,13 +2669,14 @@ function clearRowSelection() {
 
 /**
  * Remembers the playlist before something is removed from it.
- * @returns {function()} puts the removed releases and tracks back (what was added since then stays, at the end)
+ * @returns {function()} puts the removed releases and tracks back (what was added since then stays, at the end,
+ *          except the entries of the optional array it is given)
  */
 function playlistRestorer() {
     const queue = state.queue.slice();
     const orders = queue.map(function (q) { return { order: q.order ? q.order.slice() : null, custom: q.custom }; });
-    return function () {
-        const added = state.queue.filter(function (q) { return queue.indexOf(q) < 0; });
+    return function (drop) {
+        const added = state.queue.filter(function (q) { return queue.indexOf(q) < 0 && !(drop && drop.indexOf(q) >= 0); });
         state.queue = queue.concat(added);
         for (let i = 0; i < queue.length; i++) {
             const o = orders[i];
@@ -2965,7 +2987,7 @@ function favFind(url) {
  */
 function makeFavorite(url, title, photo) {
     const host = url.replace(/^https?:\/\//i, "");
-    return { url: url, title: title || host, artist: host, artUrl: photo || "" };
+    return { url: url, title: title || host, artist: host, artUrl: photo || "", known: null, fresh: [], checkedAt: 0, retryAt: 0 };
 }
 
 function saveFavorites() {
@@ -2994,6 +3016,7 @@ function loadFavorites() {
     } catch (e) {
         console.log("Bandcamp panel favorites load error:", e);
     }
+    loadNews();
 }
 
 /**
@@ -3007,8 +3030,13 @@ function toggleFavorite() {
         return;
     }
     const fav = makeFavorite(state.baseUrl, state.pageTitle, state.bandPhoto);
+    if (state.pageKeys && state.pageKeys.url === fav.url) { // its releases are on screen: only later ones are new
+        fav.known = state.pageKeys.keys.slice();
+        fav.checkedAt = Date.now();
+    }
     state.favorites = state.favorites.concat([fav]);
     saveFavorites();
+    saveNews();
     if (!fav.artUrl) fetchFavoritePhoto(fav);
     showStatusNotice("Added to favorites: " + fav.title);
 }
@@ -3028,6 +3056,7 @@ function removeFavorites(list) {
         const urls = added.map(function (f) { return f.url; }); // a page that was added again since then is not doubled
         state.favorites = before.filter(function (f) { return urls.indexOf(f.url) < 0; }).concat(added);
         saveFavorites();
+        saveNews();
     });
 }
 
@@ -3079,6 +3108,308 @@ function openFavorite(fav) {
     loadBandcamp();
 }
 
+// --- New releases of the favorites ---
+// The page of every favorite is read once a day while foobar2000 runs, one page at a time. Per favorite:
+//   known      keys of the releases seen so far (null = page not read yet: the first reading only fills this list)
+//   fresh      releases that appeared since the page was last opened: [{ id, url, title, artist, type, artUrl, year }]
+//   checkedAt  time of the last successful reading; retryAt = not before this time after a failed one
+
+const FAV_CHECK_EVERY = 24 * 3600 * 1000;
+const FAV_CHECK_RETRY = 3600 * 1000;    // after a page that could not be read
+const FAV_CHECK_START = 60 * 1000;      // first check after the start of foobar2000
+const FAV_CHECK_IDLE = 10 * 60 * 1000;  // how often to see whether a page is due
+let favCheckTimer = null;
+let favManual = null; // "Check now" in progress: { list (still to read), total, done, failed, found }
+
+/**
+ * Key under which a release is remembered.
+ * @param {Object} r
+ * @returns {string}
+ */
+function releaseKey(r) {
+    return r.id || r.url;
+}
+
+function saveNews() {
+    try {
+        const out = {};
+        state.favorites.forEach(function (f) {
+            if (f.known) out[f.url] = { checkedAt: f.checkedAt, known: f.known, fresh: f.fresh };
+        });
+        utils.WriteTextFile(NEWS_FILE, JSON.stringify(out));
+    } catch (e) {
+        console.log("Bandcamp panel new releases save error:", e);
+    }
+}
+
+function loadNews() {
+    try {
+        const raw = utils.ReadTextFile(NEWS_FILE);
+        if (!raw) return;
+        const d = JSON.parse(raw.replace(/^\uFEFF/, ""));
+        state.favorites.forEach(function (f) {
+            const n = d && d[f.url];
+            if (!n || !Array.isArray(n.known)) return;
+            f.known = n.known.filter(function (k) { return typeof k === "string"; });
+            f.checkedAt = Number(n.checkedAt) || 0;
+            f.fresh = (Array.isArray(n.fresh) ? n.fresh : []).filter(function (r) {
+                return r && typeof r.url === "string" && typeof r.title === "string";
+            });
+        });
+    } catch (e) {
+        console.log("Bandcamp panel new releases load error:", e);
+    }
+}
+
+/**
+ * Compares the release list of a favorite's page with what is known, and adds what appeared to its new releases.
+ * @param {Object} fav
+ * @param {Object[]} list - from fetchCatalogue
+ * @returns {number} how many releases appeared
+ */
+function updateNews(fav, list) {
+    const seen = {};
+    (fav.known || []).forEach(function (k) { seen[k] = true; });
+    const appeared = fav.known ? list.filter(function (r) { return !seen[releaseKey(r)] && !seen[r.url]; }) : [];
+    const known = fav.known || [];
+    const onPage = {};
+    list.forEach(function (r) {
+        onPage[r.url] = true;
+        if (!seen[releaseKey(r)]) known.push(releaseKey(r));
+    });
+    fav.known = known;
+    fav.fresh = appeared.map(function (r) {
+        return { id: r.id || "", url: r.url, title: r.title, artist: r.artist, type: r.type, artUrl: r.artUrl, year: r.year || "" };
+    }).concat(fav.fresh.filter(function (r) { return onPage[r.url]; })); // one that was taken down is not new any more
+    fav.checkedAt = Date.now();
+    fav.retryAt = 0;
+    return appeared.length;
+}
+
+/**
+ * Can this list be compared? Releases that were only guessed from links are not reliable enough.
+ * @param {Object[]} list
+ * @returns {boolean}
+ */
+function isReliableList(list) {
+    return list.length > 0 && !list.some(function (r) { return r.provisional; });
+}
+
+/**
+ * A page was loaded in the panel. When it is a favorite, its new releases get their mark in the grid for this visit and
+ * count as seen from now on.
+ * @param {string} base
+ * @param {Object[]} list - from fetchCatalogue
+ */
+function noteVisit(base, list) {
+    if (!state.pageKeys || state.pageKeys.url !== base) state.newUrls = {}; // a reload keeps the marks
+    state.pageKeys = isReliableList(list) ? { url: base, keys: list.map(releaseKey) } : null;
+    const fav = favFind(base);
+    if (!fav || !state.pageKeys) return;
+    updateNews(fav, list);
+    fav.fresh.forEach(function (r) { state.newUrls[r.url] = true; });
+    fav.fresh = [];
+    saveNews();
+}
+
+/**
+ * Reads the page of a favorite and notes its new releases.
+ * @param {Object} fav
+ * @param {function(boolean, number)} done - (page could be read, number of releases that appeared)
+ */
+function checkFavorite(fav, done) {
+    let finished = false;
+    const finish = function (ok, n) {
+        if (finished) return;
+        finished = true;
+        window.ClearTimeout(guard);
+        if (!ok) fav.retryAt = Date.now() + FAV_CHECK_RETRY;
+        done(ok, n);
+        window.Repaint();
+    };
+    const guard = window.SetTimeout(function () { finish(false, 0); }, 60000); // no answer at all
+    fetchCatalogue(fav.url, function (list) {
+        if (finished) return;
+        if (!isReliableList(list)) {
+            finish(false, 0);
+            return;
+        }
+        const n = updateNews(fav, list);
+        if (state.favorites.indexOf(fav) >= 0) saveNews();
+        finish(true, n);
+    });
+}
+
+/**
+ * Plans the next step of the check (there is only one timer).
+ * @param {number} ms
+ */
+function scheduleFavCheck(ms) {
+    if (favCheckTimer) window.ClearTimeout(favCheckTimer);
+    favCheckTimer = window.SetTimeout(favCheckStep, ms);
+}
+
+/**
+ * One step of the check: reads the next page ("Check now"), or the page that has been waiting longest when one is due.
+ */
+function favCheckStep() {
+    favCheckTimer = null;
+    const m = favManual;
+    let fav = null;
+    if (m) {
+        while (m.list.length > 0 && !fav) {
+            fav = m.list.shift();
+            if (state.favorites.indexOf(fav) < 0) { // removed in the meantime
+                fav = null;
+                m.total--;
+            }
+        }
+        if (!fav) {
+            favManual = null;
+            showStatusNotice((m.found === 0 ? "No new releases" : m.found + " new release" + (m.found === 1 ? "" : "s")) +
+                (m.failed > 0 ? " (" + m.failed + " page" + (m.failed === 1 ? "" : "s") + " couldn't be read)" : ""));
+            scheduleFavCheck(FAV_CHECK_IDLE);
+            return;
+        }
+    } else {
+        if (!state.favAutoCheck) return;
+        const now = Date.now();
+        state.favorites.forEach(function (f) {
+            if (f.checkedAt > now) f.checkedAt = 0; // the clock was changed
+            if (now - f.checkedAt >= FAV_CHECK_EVERY && now >= f.retryAt && (!fav || f.checkedAt < fav.checkedAt)) fav = f;
+        });
+        if (!fav) {
+            scheduleFavCheck(FAV_CHECK_IDLE);
+            return;
+        }
+    }
+    checkFavorite(fav, function (ok, n) {
+        if (m && m === favManual) {
+            m.done++;
+            if (ok) m.found += n;
+            else m.failed++;
+        }
+        if (m === favManual) scheduleFavCheck(m ? 2000 : 5000 + Math.floor(Math.random() * 5000)); // no burst of requests
+    });
+}
+
+/**
+ * "Check now": reads the pages of these favorites, whether they are due or not.
+ * @param {Object[]} list
+ */
+function checkFavoritesNow(list) {
+    if (favManual || list.length === 0) return;
+    favManual = { list: list.slice(), total: list.length, done: 0, failed: 0, found: 0 };
+    scheduleFavCheck(1);
+    window.Repaint();
+}
+
+/**
+ * The new releases of some favorites, each once (a label and its artist can both have it).
+ * @param {Object[]} favs
+ * @returns {Object[]} elements of fav.fresh
+ */
+function newReleasesOf(favs) {
+    const seen = {};
+    const out = [];
+    favs.forEach(function (f) {
+        f.fresh.forEach(function (r) {
+            if (seen[r.url]) return;
+            seen[r.url] = true;
+            out.push(r);
+        });
+    });
+    return out;
+}
+
+/**
+ * Puts releases in the playlist and shows it. Can be undone.
+ * @param {Object[]} list - releases, or elements of fav.fresh
+ * @param {boolean} replace - they take the place of what is in the playlist
+ * @param {Object[]} favs - favorites whose new releases count as seen after this
+ */
+function playlistFromNew(list, replace, favs) {
+    if (list.length === 0) return;
+    const restore = playlistRestorer();
+    const fresh = favs.map(function (f) { return f.fresh; });
+    const rels = list.map(function (r) { // the object that is already in use for this release, if any
+        const q = queueFind(r.url);
+        const loaded = state.releases.filter(function (x) { return x.url === r.url; })[0];
+        return (q && q.rel) || libFind(r.url) || loaded || {
+            year: r.year || "", url: r.url, title: cleanMetaString(r.title), artist: cleanMetaString(r.artist),
+            type: r.type || "album", artUrl: r.artUrl || "", info: null, loading: false, error: ""
+        };
+    });
+    if (replace) {
+        state.queue = [];
+        state.lastPlayingEntry = null;
+    }
+    const added = rels.filter(function (rel) { return !queueFind(rel.url); }).map(pushEntry);
+    favs.forEach(function (f) { f.fresh = []; });
+    saveNews();
+    saveQueue();
+    resetUpcoming();
+    clearGridSelection();
+    clearRowSelection();
+    state.tab = "playlist";
+    state.hoveredTarget = null;
+    if (replace) state.scrollOffset = 0;
+    else if (added.length > 0) scrollToEntry(added[0]);
+    const n = added.length + " new release" + (added.length === 1 ? "" : "s");
+    offerUndo(replace ? "Playlist replaced with " + n : (added.length === 0 ? "Already in the playlist" : "Added " + n + " to the playlist"), function () {
+        favs.forEach(function (f, i) {
+            f.fresh = fresh[i].concat(f.fresh.filter(function (r) { return !fresh[i].some(function (o) { return o.url === r.url; }); }));
+        });
+        saveNews();
+        restore(added);
+    });
+}
+
+/**
+ * The menu items to put new releases in the playlist (ids 70 and 71).
+ * @param {number} n - number of new releases
+ * @returns {Object[]}
+ */
+function newReleaseItems(n) {
+    const what = n + " new release" + (n === 1 ? "" : "s");
+    return [
+        { id: 70, text: "Add " + what + " to playlist" },
+        { id: 71, text: "Make a playlist of " + (n === 1 ? "it" : "them") + " (replaces the current one)" }
+    ];
+}
+
+/**
+ * The releases of the loaded page that have the "new" mark.
+ * @returns {Object[]}
+ */
+function markedReleases() {
+    return state.releases.filter(function (r) { return state.newUrls[r.url]; });
+}
+
+/**
+ * Forgets that some releases are new.
+ * @param {Object[]} favs
+ */
+function markSeen(favs) {
+    favs.forEach(function (f) { f.fresh = []; });
+    saveNews();
+    window.Repaint();
+}
+
+/**
+ * Menu of the "N new releases" button of the favorites.
+ * @param {number} x
+ * @param {number} y
+ */
+function openNewsMenu(x, y) {
+    const favs = state.favorites.slice().sort(compareByTitle);
+    const list = newReleasesOf(favs);
+    if (list.length === 0) return;
+    const id = showContextMenu(x, y, newReleaseItems(list.length).concat([{ separator: true }, { id: 72, text: "Mark all as seen" }]));
+    if (id === 70 || id === 71) playlistFromNew(list, id === 71, favs);
+    else if (id === 72) markSeen(favs);
+}
+
 let favoritesViewCache = { src: null, sig: "", view: null };
 
 /**
@@ -3113,14 +3444,23 @@ function favoriteTileMenu(x, y, fav) {
         window.Repaint();
     }
     const sel = state.gridSelList.slice();
-    const items = sel.length > 1 ? [{ id: 3, text: "Remove " + sel.length + " pages from favorites" }] : [
+    const news = newReleasesOf(sel);
+    let items = sel.length > 1 ? [] : [
         { id: 1, text: "Show releases", disabled: state.loadingPage },
         { id: 2, text: "Open Bandcamp page in browser" },
-        { separator: true },
-        { id: 3, text: "Remove from favorites" }
+        { separator: true }
     ];
+    if (news.length > 0) items = items.concat(newReleaseItems(news.length), [{ id: 72, text: "Mark as seen" }, { separator: true }]);
+    items.push({ id: 4, text: "Check for new releases now", disabled: !!favManual }, { separator: true });
+    items.push({ id: 3, text: sel.length > 1 ? "Remove " + sel.length + " pages from favorites" : "Remove from favorites" });
     const id = showContextMenu(x, y, items);
-    if (id === 1) {
+    if (id === 70 || id === 71) {
+        playlistFromNew(news, id === 71, sel);
+    } else if (id === 72) {
+        markSeen(sel);
+    } else if (id === 4) {
+        checkFavoritesNow(sel);
+    } else if (id === 1) {
         openFavorite(fav);
     } else if (id === 2) {
         try {
@@ -5775,6 +6115,16 @@ function on_mouse_lbtn_up(x, y, mask) {
         return;
     }
 
+    if (newsBtnRect.visible && pointInRect(x, y, newsBtnRect)) {
+        openNewsMenu(newsBtnRect.x, newsBtnRect.y + newsBtnRect.h);
+        return;
+    }
+
+    if (checkBtnRect.visible && pointInRect(x, y, checkBtnRect)) {
+        checkFavoritesNow(state.favorites);
+        return;
+    }
+
     if (openFolderRect.visible && pointInRect(x, y, openFolderRect)) {
         openFolder(MUSIC_DIR);
         return;
@@ -6184,6 +6534,15 @@ function drawReleaseTile(gr, rel, e, cx, cy, cellW, coverS, textH, thumbSize, is
         gr.FillSolidRect(coverX, cy, 18, Math.min(18, coverVis), 0xFF2E6F40);
         if (coverVis >= 18) drawIcon(gr, "play", coverX + 4, cy + 4, 10, 0xFFFFFFFF);
     }
+    // "2 new" on a favorite, "new" on a release of a favorite's page
+    const nNew = rel.fresh ? rel.fresh.length : 0;
+    const newLabel = nNew > 0 ? (nNew > 99 ? "99+" : nNew) + " new" : (state.tab === "all" && state.newUrls[rel.url] ? "new" : "");
+    if (newLabel) {
+        const nx = coverX + (isPlaying ? 20 : 0);
+        const nw = measureTextWidth(gr, newLabel, fontBtn) + 10;
+        gr.FillSolidRect(nx, cy, nw, Math.min(18, coverVis), C.accent);
+        if (coverVis >= 18) gr.GdiDrawText(newLabel, fontBtn, C.onAccent, nx, cy, nw, 18, FLAGS_BTN);
+    }
     if (isLib) {
         const rmHov = (hoveredKey === rmKey);
         gr.FillSolidRect(rmRect.x, rmRect.y, rmRect.w, rmRect.h, rmHov ? 0xFFB3343F : 0xFF8B2635);
@@ -6505,6 +6864,7 @@ function helpLines() {
     if (state.tab === "fav") {
         return [
             "Click a page to show its releases",
+            "\"2 new\": releases that appeared since you last opened the page",
             "Click \u00D7 to remove it from the favorites",
             "Right-click a page for more options"
         ];
@@ -6571,7 +6931,7 @@ function drawTabBar(gr, x, y, w, hoveredKey) {
     const cutName = name.length > TAB_NAME_MAX;
     const shownName = cutName ? name.substring(0, TAB_NAME_MAX).trim() + "\u2026" : name;
     const tabs = [
-        { id: "fav", name: "Favorite pages", count: state.favorites.length || -1 }, // -1: no "(0)"
+        { id: "fav", name: "Favorite pages", count: state.favorites.length || -1, fresh: newReleasesOf(state.favorites).length }, // -1: no "(0)"
         { id: "all", name: state.loadingPage ? "Loading\u2026" : (shownName || "Artist / label"), count: name && !state.loadingPage ? state.releases.length : -1 },
         { id: "lib", name: "Saved releases", count: state.library.length || -1 },
         { id: "playlist", name: "Playlist", count: state.queue.length || -1 }
@@ -6592,7 +6952,7 @@ function drawTabBar(gr, x, y, w, hoveredKey) {
     const measure = function (st) {
         let total = gap * (tabs.length - 1);
         for (let i = 0; i < tabs.length; i++) {
-            tabs[i].label = tabs[i].name + (st.counts && tabs[i].count >= 0 ? " (" + tabs[i].count + ")" : "");
+            tabs[i].label = tabs[i].name + (st.counts && tabs[i].count >= 0 ? " (" + tabs[i].count + (tabs[i].fresh > 0 ? ", " + tabs[i].fresh + " new" : "") + ")" : "");
             tabs[i].w = Math.ceil(measureTextWidth(gr, tabs[i].label, st.font)) + 2 + st.padX * 2;
             total += tabs[i].w;
         }
@@ -6681,6 +7041,7 @@ function drawEmptyMessage(gr, text, x, y, w, h) {
  * @returns {boolean}
  */
 function panelHasToolbar() {
+    if (state.tab === "fav") return state.favorites.length > 0;
     if (state.tab === "all") return state.releases.length > 0 && availableSorts("all").length >= 2;
     return state.tab === "lib" && state.library.length > 0;
 }
@@ -6704,6 +7065,27 @@ function drawPanelToolbar(gr, x, y, w, hoveredKey) {
         const bw = measureTextWidth(gr, label, fontDiscogsBtn) + 22;
         drawToolButton(gr, openFolderRect, x, y, bw, h, label, "action:open_library", hoveredKey);
         left += bw + 8;
+    }
+
+    if (state.tab === "fav") {
+        const n = newReleasesOf(state.favorites).length;
+        if (n > 0) {
+            const label = n + " new release" + (n === 1 ? "" : "s") + " \u25BC";
+            const bw = measureTextWidth(gr, label, fontDiscogsBtn) + 22;
+            drawToolButton(gr, newsBtnRect, left, y, bw, h, label, "action:news", hoveredKey);
+            left += bw + 8;
+        }
+        const label = favManual ? "Checking " + Math.min(favManual.done + 1, favManual.total) + "/" + favManual.total + "\u2026" : "Check for new releases";
+        const bw = measureTextWidth(gr, label, fontDiscogsBtn) + 22;
+        if (left + bw <= right) {
+            drawToolButton(gr, checkBtnRect, left, y, bw, h, label, "action:checknews", hoveredKey);
+            left += bw + 8;
+        }
+        const last = state.favorites.reduce(function (t, f) { return Math.max(t, f.checkedAt); }, 0);
+        const d = new Date(last);
+        const text = last > 0 ? "Last check: " + d.getDate() + " " + MONTHS[d.getMonth()] + ", " + d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0") : "";
+        if (text && right - left > 60) gr.GdiDrawText(text, fontHistSub, C.textFaint, left, y, right - left, h, FLAGS_LEFT_ELLIPSIS);
+        return;
     }
 
     if (availableSorts(state.tab).length >= 2) {
@@ -6740,6 +7122,8 @@ function on_paint(gr) {
     bcBtnRect.visible = false;
     sortBtnRect.visible = false;
     openFolderRect.visible = false;
+    newsBtnRect.visible = false;
+    checkBtnRect.visible = false;
     settingsBtnRect.visible = false;
     gridInfo = null;
     scrollBar = null;
@@ -7666,6 +8050,8 @@ function openSettingsMenu(x, y) {
         items.push({ id: 50 + i, text: HEADER_SIZES[i].label + " (" + HEADER_SIZES[i].px + " px)", checked: state.headerHeight === HEADER_SIZES[i].px });
     }
     items.push({ separator: true });
+    items.push({ id: 60, text: "Check favorites for new releases once a day", checked: state.favAutoCheck });
+    items.push({ separator: true });
     items.push({ id: 30, text: "Clear URL history (" + state.urlHistory.length + ")", disabled: state.urlHistory.length === 0 });
 
     const id = showContextMenu(x, y, items);
@@ -7702,6 +8088,10 @@ function openSettingsMenu(x, y) {
         state.headerHeight = HEADER_SIZES[id - 50].px;
         saveConfig();
         window.Repaint();
+    } else if (id === 60) {
+        state.favAutoCheck = !state.favAutoCheck;
+        saveConfig();
+        if (state.favAutoCheck) scheduleFavCheck(5000);
     } else if (id === 30) {
         state.urlHistory = [];
         saveConfig();
@@ -7875,7 +8265,7 @@ function gridTileMenu(x, y, rel) {
     const isLib = state.tab === "lib";
     const shown = currentGridList();
     const sel = state.gridSelList.slice();
-    const items = [];
+    let items = [];
     if (sel.length > 1) {
         const n = sel.length;
         items.push({ id: 1, text: "Send " + n + " releases to Bandcamp playlist" });
@@ -7891,6 +8281,8 @@ function gridTileMenu(x, y, rel) {
     }
     items.push({ separator: true });
     items.push({ id: 6, text: "Add all " + shown.length + " releases shown to playlist", disabled: shown.length === 0 });
+    const marked = isLib ? [] : markedReleases();
+    if (marked.length > 0) items = items.concat(newReleaseItems(marked.length));
     if (!isLib && state.baseUrl) {
         items.push({ separator: true });
         items.push(favoritePageItem());
@@ -7898,6 +8290,8 @@ function gridTileMenu(x, y, rel) {
     const id = showContextMenu(x, y, items);
     if (id === 80) {
         toggleFavorite();
+    } else if (id === 70 || id === 71) {
+        playlistFromNew(marked, id === 71, []);
     } else if (id === 1) {
         if (sel.length > 1) addManyToQueue(sel);
         else addToQueue(rel);
@@ -7927,16 +8321,19 @@ function gridTileMenu(x, y, rel) {
  */
 function gridSpaceMenu(x, y) {
     const shown = currentGridList();
-    const items = [
+    let items = [
         { id: 1, text: "Add all " + shown.length + " releases shown to playlist", disabled: shown.length === 0 },
         { id: 2, text: "Select all (Ctrl+A)", disabled: shown.length === 0 }
     ];
+    const marked = state.tab === "all" ? markedReleases() : [];
+    if (marked.length > 0) items = items.concat(newReleaseItems(marked.length));
     if (state.tab === "all" && state.baseUrl) {
         items.push({ separator: true });
         items.push(favoritePageItem());
     }
     const id = showContextMenu(x, y, items);
     if (id === 80) toggleFavorite();
+    else if (id === 70 || id === 71) playlistFromNew(marked, id === 71, []);
     else if (id === 1) addManyToQueue(shown);
     else if (id === 2) {
         state.gridSelList = shown.slice();
@@ -7952,6 +8349,7 @@ function on_script_unload() {
     finishAllUndo(); // deletes the files of the saved releases that were removed a moment ago
     clearPendingTimer();
     cancelAwait();
+    if (favCheckTimer) window.ClearTimeout(favCheckTimer);
     if (noticeTimer) {
         window.ClearTimeout(noticeTimer);
         noticeTimer = null;
@@ -7968,4 +8366,5 @@ cleanupThumbs();
 cleanupTracks();
 loadSavedState();
 syncPlaying();
-prepareResume();
+prepareResume();
+scheduleFavCheck(FAV_CHECK_START);
