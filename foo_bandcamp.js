@@ -1124,7 +1124,8 @@ function cogPath() {
 /**
  * Draws a small icon.
  * @param {GdiGraphics} gr
- * @param {string} name - "heart" (outline), "heartfull", "info", "cog" or "bandcamp"
+ * @param {string} name - "heart" (outline), "heartfull", "info", "cog", "bandcamp", "play" (triangle pointing right) or
+ *        "down" (triangle pointing down)
  * @param {number} x
  * @param {number} y
  * @param {number} size - side in px
@@ -1141,6 +1142,10 @@ function drawIcon(gr, name, x, y, size, col) {
                 '<circle cx="12" cy="7.2" r="1.5" fill="' + c + '"/><rect x="10.8" y="10.4" width="2.4" height="7.4" fill="' + c + '"/>';
         } else if (name === "cog") {
             body = '<path d="' + cogPath() + '" fill="' + c + '" fill-rule="evenodd"/>';
+        } else if (name === "play") {
+            body = '<path d="M4 2L21 12L4 22Z" fill="' + c + '"/>';
+        } else if (name === "down") {
+            body = '<path d="M2 5H22L12 20Z" fill="' + c + '"/>';
         } else if (name === "bandcamp") { // same mark as the placeholder logo
             body = '<path d="' + LOGO_SVG_PATH + '" fill="' + c + '" fill-rule="evenodd"/>';
         } else {
@@ -1158,7 +1163,7 @@ function drawIcon(gr, name, x, y, size, col) {
     if (img) {
         gr.DrawImage(img, x, y, size, size, 0, 0, img.Width, img.Height);
     } else { // no SVG support: a character instead
-        const chars = { info: "i", cog: "\u2699", heartfull: "\u2665", heart: "\u2661", bandcamp: "\u25CF" };
+        const chars = { info: "i", cog: "\u2699", heartfull: "\u2665", heart: "\u2661", bandcamp: "\u25CF", play: "\u25B6", down: "\u25BC" };
         gr.GdiDrawText(chars[name], fontArtist, col, x - 2, y - 2, size + 4, size + 4, FLAGS_BTN);
     }
 }
@@ -5698,7 +5703,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
             drawIcon(gr, "bandcamp", bcRect.x + 3, bcRect.y + 3, btnH - 6, hoveredKey === bcKey ? C.accent : C.textDim);
 
             // expand / collapse arrow, then the title, the artist, and the date and label below each other
-            gr.GdiDrawText(isOpen ? "\u25BC" : "\u25BA", fontRelMeta, C.textDim, numX, ry, 16, rowH, FLAGS_LEFT_ELLIPSIS);
+            drawIcon(gr, isOpen ? "down" : "play", numX, ry + Math.floor((rowH - 10) / 2), 10, C.textDim);
             const textX = numX + 20;
             const textW = Math.max(10, bcRect.x - 10 - textX);
             const lines = [
@@ -5746,13 +5751,12 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
         }
 
         // track number (a play marker on the playing track)
-        gr.GdiDrawText(
-            isCur ? "\u25BA" : (item.num < 10 ? "0" + item.num : String(item.num)),
-            fontHistSub,
-            isCur ? C.accent : C.textFaint,
-            numX, ry, numW, TRACK_ROW_H,
-            FLAGS_LEFT_ELLIPSIS
-        );
+        if (isCur) {
+            drawIcon(gr, "play", numX, ry + Math.floor((TRACK_ROW_H - 12) / 2), 12, C.accent);
+        } else {
+            gr.GdiDrawText(item.num < 10 ? "0" + item.num : String(item.num), fontHistSub, C.textFaint,
+                numX, ry, numW, TRACK_ROW_H, FLAGS_LEFT_ELLIPSIS);
+        }
 
         // duration on the right ("n/a" when Bandcamp offers no stream; "failed - retry" when the download failed or
         // the file of a saved release is missing)
@@ -5895,7 +5899,7 @@ function drawReleaseTile(gr, rel, e, cx, cy, cellW, coverS, textH, thumbSize, is
     if (isHov) drawFrame(gr, coverX + 1, cy + 1, coverS - 2, whole ? coverS - 2 : Math.max(0, coverVis - 1), 2, C.accent, whole);
     if (isPlaying) {
         gr.FillSolidRect(coverX, cy, 18, Math.min(18, coverVis), 0xFF2E6F40);
-        if (coverVis >= 18) gr.GdiDrawText("\u25BA", fontNotice, 0xFFFFFFFF, coverX, cy, 18, 18, FLAGS_BTN);
+        if (coverVis >= 18) drawIcon(gr, "play", coverX + 4, cy + 4, 10, 0xFFFFFFFF);
     }
     if (isLib) {
         const rmHov = (hoveredKey === rmKey);
@@ -6783,8 +6787,8 @@ function on_paint(gr) {
             // Resume: where playback was when foobar2000 was closed or playback stopped
             const rs = state.resume;
             if (rs && !state.playing && !state.pending && !fb.IsPlaying) {
-                const rLabel = "\u25BA Resume " + formatDuration(rs.time);
-                const rw = measureTextWidth(gr, rLabel, fontDiscogsBtn) + 18;
+                const rLabel = "Resume " + formatDuration(rs.time);
+                const rw = 8 + 9 + 5 + measureTextWidth(gr, rLabel, fontDiscogsBtn) + 10;
                 if (isPageTab ? (ww - pad - goBtnRect.w - 6 - (fx + rw + 8) >= 120) : (fx + rw <= ww - pad)) {
                     resumeBtnRect.x = fx;
                     resumeBtnRect.y = fy;
@@ -6796,7 +6800,8 @@ function on_paint(gr) {
                     const isRHov = hoveredKey === rKey;
                     gr.FillSolidRect(fx, fy, rw, FOOT_H, isRHov ? C.linkHover : C.ctrlBg2);
                     gr.DrawRect(fx, fy, rw, FOOT_H, 1, isRHov ? C.accentDim : C.border);
-                    gr.GdiDrawText(rLabel, fontDiscogsBtn, isRHov ? C.accent : C.textSoft, fx, fy, rw, FOOT_H, FLAGS_BTN);
+                    drawIcon(gr, "play", fx + 8, fy + Math.floor((FOOT_H - 9) / 2), 9, isRHov ? C.accent : C.textSoft);
+                    gr.GdiDrawText(rLabel, fontDiscogsBtn, isRHov ? C.accent : C.textSoft, fx + 22, fy, rw - 22 - 8, FOOT_H, FLAGS_LEFT_ELLIPSIS);
                     addTip({ x: fx, y: fy, w: rw, h: FOOT_H }, [rs.track || rs.title, (rs.artist ? rs.artist + " - " : "") + rs.title]);
                     fx += rw + 8;
                 }
