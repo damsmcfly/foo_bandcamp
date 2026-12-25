@@ -6776,7 +6776,8 @@ function releaseDurationText(q) {
 /**
  * Draws the Playlist tab: one row per release (artwork, title, artist, date and label, link to its Bandcamp page,
  * "Save offline" icon, total duration; double click to expand or collapse) and below an expanded release its tracks (double click to play). The selected row is
- * highlighted, the row being dragged is marked and a line shows where it would be dropped. Also records the rows
+ * highlighted, the row being dragged is marked and a line shows where it would be dropped. The last row is drawn as far
+ * as it is visible. Also records the rows
  * drawn (playlistLayout) for drag and drop.
  * @param {GdiGraphics} gr
  * @param {Object[]} rows - from buildRows()
@@ -6794,10 +6795,11 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
         return;
     }
     const startIdx = state.scrollOffset;
-    let endIdx = startIdx; // only whole rows are drawn
+    let endIdx = startIdx; // end of the rows that fit entirely
     let viewH = 0;
     while (endIdx < rows.length && viewH + rowHeight(rows[endIdx]) <= availH) viewH += rowHeight(rows[endIdx++]);
-    if (endIdx === startIdx) return;
+    const drawEnd = endIdx < rows.length && viewH < availH ? endIdx + 1 : endIdx; // with the one cut by the bottom of the view
+    if (drawEnd === startIdx) return;
 
     const hasScrollbar = startIdx > 0 || endIdx < rows.length;
     const sbW = hasScrollbar ? 8 : 0;
@@ -6817,7 +6819,7 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
     const durW = contentW >= 320 ? measureTextWidth(gr, longestDur, fontRelMeta) + 4 : 0;
 
     let nextY = listY;
-    for (let idx = startIdx; idx < endIdx; idx++) {
+    for (let idx = startIdx; idx < drawEnd; idx++) {
         const row = rows[idx];
         const rowH = rowHeight(row);
         const q = row.entry;
@@ -7004,12 +7006,33 @@ function drawTrackRows(gr, rows, pad, listY, listW, availH, hoveredKey) {
         gr.FillSolidRect(pad, dropY - 1, contentW, 2, C.accent);
     }
 
+    if (nextY > listY + availH) { // GDI has no clipping: the last row was drawn whole, what is below the view is erased
+        const bottom = listY + availH;
+        gr.FillSolidRect(pad, bottom, contentW, nextY - bottom + 1, C.bg);
+        hitTargets = cutTargets(hitTargets, bottom);
+        tipTargets = cutTargets(tipTargets, bottom);
+    }
+
     if (hasScrollbar) {
         drawScrollBar(gr, { x: pad + listW - sbW, y: listY, w: sbW, h: availH }, viewH, rowsHeight(rows, 0, rows.length),
             startIdx, getMaxScrollOffset(rows),
             function (idx) { return rowsHeight(rows, 0, idx); },
             function (idx) { state.scrollOffset = idx; }, hoveredKey);
     }
+}
+
+/**
+ * Limits targets (hitTargets, tipTargets) to what is above the bottom of the view.
+ * @param {Object[]} targets - objects with a rect
+ * @param {number} bottom
+ * @returns {Object[]}
+ */
+function cutTargets(targets, bottom) {
+    return targets.filter(function (t) { return t.rect.y < bottom; }).map(function (t) {
+        const r = t.rect;
+        if (r.y + r.h > bottom) t.rect = { x: r.x, y: r.y, w: r.w, h: bottom - r.y };
+        return t;
+    });
 }
 
 /**
